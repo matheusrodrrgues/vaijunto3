@@ -1,12 +1,9 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -14,10 +11,12 @@ import (
 )
 
 type usuarioArquivo struct {
-	Nome      string `json:"nome"`
-	Usuario   string `json:"usuario"`
-	SenhaHash string `json:"senha_hash"`
-	Perfil    string `json:"perfil"`
+	Nome         string `json:"nome"`
+	Usuario      string `json:"usuario"`
+	SenhaHash    string `json:"senha_hash"`
+	Perfil       string `json:"perfil"`
+	ChavePublica string `json:"chave_publica,omitempty"`
+	CarteiraID   string `json:"carteira_id,omitempty"`
 }
 
 // NovoEstadoComArquivo carrega as contas antes de abrir o servidor.
@@ -60,15 +59,12 @@ func novoEstadoEmpresaComArquivo(empresaID, empresaNome, caminho string) (*Estad
 		if _, repetido := estado.usuarios[login]; repetido {
 			return nil, errors.New("usuário repetido no arquivo de usuários")
 		}
-		hashBytes, err := hex.DecodeString(registro.SenhaHash)
-		if err != nil || len(hashBytes) != sha256.Size {
+		if strings.TrimSpace(registro.SenhaHash) == "" {
 			return nil, errors.New("senha_hash inválida no arquivo de usuários")
 		}
-		var hash [sha256.Size]byte
-		copy(hash[:], hashBytes)
 		estado.usuarios[login] = usuario{
 			Nome: registro.Nome, Login: login,
-			SenhaHash: hash, Perfil: registro.Perfil,
+			SenhaHash: registro.SenhaHash, Perfil: registro.Perfil, ChavePublica: registro.ChavePublica, CarteiraID: registro.CarteiraID,
 		}
 	}
 	return estado, nil
@@ -85,7 +81,7 @@ func (e *Estado) salvarUsuariosSemLock() error {
 	for _, u := range e.usuarios {
 		registros = append(registros, usuarioArquivo{
 			Nome: u.Nome, Usuario: u.Login,
-			SenhaHash: hex.EncodeToString(u.SenhaHash[:]), Perfil: u.Perfil,
+			SenhaHash: u.SenhaHash, Perfil: u.Perfil, ChavePublica: u.ChavePublica, CarteiraID: u.CarteiraID,
 		})
 	}
 	sort.Slice(registros, func(i, j int) bool {
@@ -95,8 +91,5 @@ func (e *Estado) salvarUsuariosSemLock() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(e.arquivoUsuarios), 0755); err != nil {
-		return err
-	}
-	return os.WriteFile(e.arquivoUsuarios, append(conteudo, '\n'), 0600)
+	return escreverJSONSeguro(e.arquivoUsuarios, append(conteudo, '\n'))
 }

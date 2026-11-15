@@ -11,7 +11,7 @@ const (
 
 // SaudeEmpresa é a resposta mínima comum a todos os servidores do consórcio.
 type SaudeEmpresa struct {
-	EmpresaID   string `json:"empresa_id"`
+	EmpresaID   string `json:"empresa_id"` // define o nome do campo quando a estrutura Go for convertida para JSON.
 	EmpresaNome string `json:"empresa_nome"`
 	Status      string `json:"status"`
 }
@@ -36,16 +36,17 @@ type SaudeConsorcio struct {
 // TrechoDisponivelREST é o catálogo mínimo compartilhado por uma empresa.
 // Dados de contas, tokens e reservas não atravessam a fronteira da empresa.
 type TrechoDisponivelREST struct {
-	EmpresaID     string    `json:"empresa_id"`
-	CaronaID      string    `json:"carona_id"`
-	Indice        int       `json:"indice"`
-	Data          string    `json:"data"`
-	Origem        string    `json:"origem"`
-	Destino       string    `json:"destino"`
-	Saida         time.Time `json:"saida"`
-	Chegada       time.Time `json:"chegada"`
-	PrecoCentavos int       `json:"preco_centavos"`
-	Vagas         int       `json:"vagas"`
+	EmpresaID           string    `json:"empresa_id"`
+	CaronaID            string    `json:"carona_id"`
+	Indice              int       `json:"indice"`
+	Data                string    `json:"data"`
+	Origem              string    `json:"origem"`
+	Destino             string    `json:"destino"`
+	Saida               time.Time `json:"saida"`
+	Chegada             time.Time `json:"chegada"`
+	PrecoCentavos       int       `json:"preco_centavos"`
+	Vagas               int       `json:"vagas"`
+	MotoristaCarteiraID string    `json:"motorista_carteira_id,omitempty"`
 }
 
 type RespostaBuscaTrechosREST struct {

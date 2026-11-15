@@ -15,7 +15,7 @@ var (
 )
 
 func (e *Estado) registrarDecisaoCommit(
-	transacaoID, itinerarioID, passageiroLogin, passageiroNome string,
+	transacaoID, itinerarioID, passageiroLogin, passageiroNome, escrowID string,
 	itinerario comum.Itinerario,
 	participantes []participanteReserva,
 ) (*transacaoCoordenador, error) {
@@ -26,7 +26,7 @@ func (e *Estado) registrarDecisaoCommit(
 	reserva := comum.Reserva{
 		ID: fmt.Sprintf("RES-%03d", e.proximaReserva), TransacaoID: transacaoID,
 		Passageiro: passageiroLogin, NomePassageiro: passageiroNome,
-		Status: comum.StatusReservaConfirmada, CriadaEm: time.Now(), Itinerario: itinerario,
+		Status: comum.StatusReservaConfirmada, CriadaEm: time.Now(), Itinerario: itinerario, EscrowID: escrowID,
 	}
 	if reserva.Itinerario.Vagas > 0 {
 		reserva.Itinerario.Vagas--

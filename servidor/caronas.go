@@ -11,8 +11,8 @@ import (
 )
 
 func (e *Estado) PublicarCarona(token string, dados comum.PublicarCaronaDados) (comum.Carona, error) {
-	e.mutex.Lock()
-	defer e.mutex.Unlock()
+	e.mutex.Lock()         // Bloqueia o acesso ao estado do servidor
+	defer e.mutex.Unlock() // Garante que o mutex será liberado ao final da função, mesmo em caso de erro
 
 	u, err := e.usuarioDaSessaoSemLock(token)
 	if err != nil {
@@ -146,6 +146,14 @@ func (e *Estado) CancelarCarona(token, caronaID string) error {
 	if carona.Cancelada {
 		e.mutex.Unlock()
 		return errors.New("a carona já está cancelada")
+	}
+	for _, reserva := range e.reservas {
+		if reserva.Status == comum.StatusReservaConfirmada && reserva.TransacaoID == "" && usaCarona(reserva, e.empresaID, caronaID) {
+			if err := e.devolverEscrowIntegral(reserva, "carona cancelada pelo motorista"); err != nil {
+				e.mutex.Unlock()
+				return fmt.Errorf("não foi possível devolver os créditos da reserva %s: %w", reserva.ID, err)
+			}
+		}
 	}
 
 	// Se uma parte da viagem caiu, a reserva completa perde o sentido.

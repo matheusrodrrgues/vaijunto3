@@ -7,22 +7,27 @@ import (
 	"time"
 
 	"vaijunto/comum"
+	"vaijunto/ledger"
 )
 
 // ConfirmarReserva segura o mutex até terminar a validação e o salvamento.
 // Conferir vagas sem manter essa trava deixaria dois clientes comprarem a última.
 func (e *Estado) ConfirmarReserva(token, itinerarioID string) (comum.Reserva, error) {
+	return e.ConfirmarReservaComEscrow(token, itinerarioID, ledger.Comando{})
+}
+
+func (e *Estado) ConfirmarReservaComEscrow(token, itinerarioID string, comando ledger.Comando) (comum.Reserva, error) {
 	distribuida, err := e.itinerarioExigeTransacaoDistribuida(token, itinerarioID)
 	if err != nil {
 		return comum.Reserva{}, err
 	}
 	if distribuida {
-		return e.confirmarReservaDistribuida(token, itinerarioID)
+		return e.confirmarReservaDistribuida(token, itinerarioID, comando)
 	}
-	return e.confirmarReservaLocal(token, itinerarioID)
+	return e.confirmarReservaLocal(token, itinerarioID, comando)
 }
 
-func (e *Estado) confirmarReservaLocal(token, itinerarioID string) (comum.Reserva, error) {
+func (e *Estado) confirmarReservaLocal(token, itinerarioID string, comando ledger.Comando) (comum.Reserva, error) {
 	e.mutex.Lock()
 	defer e.mutex.Unlock()
 
@@ -37,7 +42,6 @@ func (e *Estado) confirmarReservaLocal(token, itinerarioID string) (comum.Reserv
 	if pendente.Usado {
 		return comum.Reserva{}, errors.New("este itinerário já foi utilizado")
 	}
-
 	// Primeiro confere tudo. Se faltar vaga no último trecho, não faz sentido
 	// deixar o passageiro com os primeiros trechos reservados.
 	for _, trecho := range pendente.Itinerario.Trechos {
@@ -48,6 +52,10 @@ func (e *Estado) confirmarReservaLocal(token, itinerarioID string) (comum.Reserv
 		if carona.DisponiveisPorTrecho[trecho.Indice] < 1 {
 			return comum.Reserva{}, errors.New("um dos trechos ficou sem assento")
 		}
+	}
+	escrowID, err := e.validarEConfirmarEscrowSemLock(u, pendente.Itinerario, comando)
+	if err != nil {
+		return comum.Reserva{}, err
 	}
 
 	// Agora sim: todos os trechos passaram na verificação e a trava continua ativa.
@@ -66,6 +74,7 @@ func (e *Estado) confirmarReservaLocal(token, itinerarioID string) (comum.Reserv
 		Status:         comum.StatusReservaConfirmada,
 		CriadaEm:       time.Now(),
 		Itinerario:     pendente.Itinerario,
+		EscrowID:       escrowID,
 	}
 	pendente.Usado = true
 	e.reservas[reserva.ID] = reserva
@@ -76,6 +85,7 @@ func (e *Estado) confirmarReservaLocal(token, itinerarioID string) (comum.Reserv
 		e.proximaReserva--
 		pendente.Usado = false
 		e.devolverAssentosSemLock(reserva)
+		_ = e.devolverEscrowIntegral(reserva, "falha ao persistir a reserva")
 		return comum.Reserva{}, errors.New("não foi possível salvar a reserva")
 	}
 	registrar("RESERVA_CONFIRMADA usuario=%s reserva=%s itinerario=%s origem=%q destino=%q vagas_restantes=%d",
@@ -95,6 +105,7 @@ func (e *Estado) ListarReservas(token string) ([]comum.Reserva, error) {
 	if u.Perfil != comum.PerfilPassageiro {
 		return nil, errors.New("operação permitida somente para passageiro")
 	}
+	atualizou := e.atualizarReservasLiquidadasSemLock()
 
 	lista := make([]comum.Reserva, 0)
 	for _, reserva := range e.reservas {
@@ -102,8 +113,30 @@ func (e *Estado) ListarReservas(token string) ([]comum.Reserva, error) {
 			lista = append(lista, *reserva)
 		}
 	}
+	if atualizou {
+		_ = e.salvarEstadoSemLock()
+	}
 	sort.Slice(lista, func(i, j int) bool { return lista[i].ID < lista[j].ID })
 	return lista, nil
+}
+
+// O motorista pode iniciar um trecho em outra empresa. A confirmação chega à
+// réplica local pelo ledger e esta reconciliação atualiza o estado da reserva.
+func (e *Estado) atualizarReservasLiquidadasSemLock() bool {
+	if e.ledger == nil {
+		return false
+	}
+	atualizou := false
+	for _, reserva := range e.reservas {
+		if reserva.Status != comum.StatusReservaConfirmada || reserva.EscrowID == "" {
+			continue
+		}
+		if esc, ok := e.ledger.store.Escrow(reserva.EscrowID); ok && esc.Status == ledger.EscrowLiquidado {
+			reserva.Status = comum.StatusReservaConcluida
+			atualizou = true
+		}
+	}
+	return atualizou
 }
 
 func (e *Estado) CancelarReserva(token, reservaID string) error {
@@ -131,6 +164,9 @@ func (e *Estado) cancelarReservaLocal(token, reservaID string) error {
 	}
 	if reserva.Status != comum.StatusReservaConfirmada {
 		return errors.New("a reserva já está cancelada")
+	}
+	if err := e.aplicarRegraCancelamento(reserva); err != nil {
+		return fmt.Errorf("cancelamento financeiro recusado: %w", err)
 	}
 
 	caronasAntes, reservasAntes := e.copiarDadosSemLock()

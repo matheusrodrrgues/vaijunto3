@@ -1,0 +1,118 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+
+	"vaijunto/comum"
+	"vaijunto/ledger"
+	"vaijunto/terminal"
+)
+
+func consultarCarteira(conexao *comum.ConexaoTCP) {
+	if !estaLogado(conexao) {
+		return
+	}
+	resposta, err := conexao.Enviar(comum.AcaoConsultarCarteira, nil)
+	if !mostrarErro(resposta, err) {
+		return
+	}
+	saldo, err := comum.LerDados[comum.CarteiraResposta](resposta)
+	if err != nil {
+		fmt.Println("Resposta inválida:", err)
+		return
+	}
+	fmt.Println("Carteira:", saldo.CarteiraID)
+	fmt.Println("Disponível:", terminal.FormatarDinheiro(int(saldo.Disponivel)))
+	fmt.Println("Bloqueado em reservas:", terminal.FormatarDinheiro(int(saldo.Bloqueado)))
+}
+
+func avaliarMotorista(conexao *comum.ConexaoTCP) {
+	if conexao.Identidade == nil {
+		fmt.Println("Identidade criptográfica indisponível.")
+		return
+	}
+	reservas, ok := obterReservas(conexao)
+	if !ok {
+		return
+	}
+	concluidas := []comum.Reserva{}
+	for _, r := range reservas {
+		if r.Status == comum.StatusReservaConcluida {
+			concluidas = append(concluidas, r)
+		}
+	}
+	if len(concluidas) == 0 {
+		fmt.Println("Não há viagem concluída para avaliar.")
+		return
+	}
+	for i, r := range concluidas {
+		mostrarReserva(i+1, r)
+	}
+	escolha := entrada.Opcao("Escolha a viagem (0 para voltar): ", len(concluidas))
+	if escolha == 0 {
+		return
+	}
+	reserva := concluidas[escolha-1]
+	tipos := []comum.TrechoItinerario{}
+	vistos := map[string]bool{}
+	for _, t := range reserva.Itinerario.Trechos {
+		if t.MotoristaCarteiraID != "" && !vistos[t.MotoristaCarteiraID] {
+			tipos = append(tipos, t)
+			vistos[t.MotoristaCarteiraID] = true
+		}
+	}
+	if len(tipos) == 0 {
+		fmt.Println("Nenhum motorista com carteira registrada.")
+		return
+	}
+	for i, t := range tipos {
+		fmt.Printf("%d) %s (%s)\n", i+1, t.Motorista, t.MotoristaCarteiraID)
+	}
+	alvo := entrada.Opcao("Escolha o motorista: ", len(tipos))
+	notaTexto := entrada.Texto("Nota de 1 a 5: ")
+	nota, err := strconv.Atoi(notaTexto)
+	if err != nil || nota < 1 || nota > 5 {
+		fmt.Println("Nota inválida.")
+		return
+	}
+	descricao := entrada.Texto("Comentário: ")
+	eventoID, err := ledger.NovoID("rep")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	cmd, err := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarReputacao, conexao.CarteiraID, conexao.NonceLedger+1, ledger.DadosReputacao{EventoID: eventoID, ItinerarioID: reserva.Itinerario.ID, AlvoID: tipos[alvo-1].MotoristaCarteiraID, Tipo: "avaliacao", Nota: nota, Descricao: descricao}, conexao.Identidade.Chaves)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resposta, err := conexao.Enviar(comum.AcaoRegistrarAvaliacao, comum.AvaliacaoDados{ReservaID: reserva.ID, Evento: cmd})
+	if mostrarErro(resposta, err) {
+		conexao.NonceLedger++
+		fmt.Println(resposta.Mensagem)
+	}
+}
+
+func consultarReputacao(conexao *comum.ConexaoTCP) {
+	if !estaLogado(conexao) {
+		return
+	}
+	usuario := entrada.Texto("ID público da carteira: ")
+	resposta, err := conexao.Enviar(comum.AcaoConsultarReputacao, comum.ReputacaoConsulta{UsuarioID: usuario})
+	if !mostrarErro(resposta, err) {
+		return
+	}
+	eventos, err := comum.LerDados[[]ledger.EventoReputacao](resposta)
+	if err != nil {
+		fmt.Println("Resposta inválida:", err)
+		return
+	}
+	if len(eventos) == 0 {
+		fmt.Println("Nenhuma ocorrência registrada.")
+		return
+	}
+	for _, e := range eventos {
+		fmt.Printf("%s | %s | autor %s | nota %d | %s\n", e.CriadoEm.Format("02/01/2006 15:04"), e.Tipo, e.AutorID, e.Nota, e.Descricao)
+	}
+}

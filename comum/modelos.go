@@ -7,7 +7,7 @@ import "time"
 // a posição i corresponde ao deslocamento de Rota[i] para Rota[i+1].
 type Carona struct {
 	ID                   string   `json:"id"`
-	EmpresaID            string   `json:"empresa_id"`
+	EmpresaID            string   `json:"empresa_id"` // ID da empresa que publicou a carona
 	Motorista            string   `json:"motorista"`
 	Rota                 []string `json:"rota"`
 	Data                 string   `json:"data"`
@@ -20,15 +20,16 @@ type Carona struct {
 }
 
 type TrechoItinerario struct {
-	EmpresaID     string    `json:"empresa_id"`
-	CaronaID      string    `json:"carona_id"`
-	Indice        int       `json:"indice"`
-	Motorista     string    `json:"motorista"`
-	Origem        string    `json:"origem"`
-	Destino       string    `json:"destino"`
-	Saida         time.Time `json:"saida"`
-	Chegada       time.Time `json:"chegada"`
-	PrecoCentavos int       `json:"preco_centavos"`
+	EmpresaID           string    `json:"empresa_id"`
+	CaronaID            string    `json:"carona_id"`
+	Indice              int       `json:"indice"`
+	Motorista           string    `json:"motorista"`
+	MotoristaCarteiraID string    `json:"motorista_carteira_id,omitempty"`
+	Origem              string    `json:"origem"`
+	Destino             string    `json:"destino"`
+	Saida               time.Time `json:"saida"`
+	Chegada             time.Time `json:"chegada"`
+	PrecoCentavos       int       `json:"preco_centavos"`
 }
 
 // Itinerário é uma opção de viagem, que pode juntar mais de uma carona.
@@ -62,4 +63,5 @@ type Reserva struct {
 	Status         string     `json:"status"`
 	CriadaEm       time.Time  `json:"criada_em"`
 	Itinerario     Itinerario `json:"itinerario"`
+	EscrowID       string     `json:"escrow_id,omitempty"`
 }

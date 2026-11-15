@@ -12,22 +12,26 @@ import (
 	"time"
 
 	"vaijunto/comum"
+	"vaijunto/ledger"
 )
 
+// CENTRAL DOS ENDPOINTS DA API REST
 type APIREST struct {
 	configuracao ConfiguracaoServidor
 	cliente      *ClienteRESTConsorcio
 	estado       *Estado
 }
 
+// NovaAPIREST cria um manipulador HTTP que atende a API REST da empresa.
 func NovaAPIREST(configuracao ConfiguracaoServidor, estado *Estado) http.Handler {
 	api := &APIREST{
 		configuracao: configuracao,
 		cliente:      NovoClienteRESTConsorcio(configuracao.TimeoutREST),
 		estado:       estado,
 	}
+	// O http.ServeMux é um roteador simples que direciona as requisições para os manipuladores corretos com base no caminho da URL.
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/health", api.saudeEmpresa)
+	mux.HandleFunc("/api/v1/health", api.saudeEmpresa) // Adiciona o manipulador para a rota de saúde da empresa, que retorna informações sobre o status da empresa.
 	mux.HandleFunc("/api/v1/consortium/health", api.saudeConsorcio)
 	mux.HandleFunc("/api/v1/rides/search", api.buscarTrechos)
 	mux.HandleFunc("/api/v1/reservations/prepare", api.prepararReserva)
@@ -36,8 +40,139 @@ func NovaAPIREST(configuracao ConfiguracaoServidor, estado *Estado) http.Handler
 	mux.HandleFunc("/api/v1/reservations/invalidate", api.invalidarReserva)
 	mux.HandleFunc("/api/v1/reservations/status", api.consultarReserva)
 	mux.HandleFunc("/api/v1/diagnostics/transactions", api.resumoTransacoes)
+	mux.HandleFunc("/api/v1/ledger/prepare", api.prepararLedger)
+	mux.HandleFunc("/api/v1/ledger/commit", api.confirmarLedger)
+	mux.HandleFunc("/api/v1/ledger/abort", api.abortarLedger)
+	mux.HandleFunc("/api/v1/ledger/records", api.registrosLedger)
+	mux.HandleFunc("/api/v1/ledger/audit", api.auditoriaLedger)
+	mux.HandleFunc("/api/v1/ledger/balance", api.saldoLedger)
+	mux.HandleFunc("/api/v1/ledger/reputation", api.reputacaoLedger)
 	mux.HandleFunc("/", recursoRESTNaoEncontrado)
 	return metadadosRequisicaoREST(mux)
+}
+
+func (a *APIREST) prepararLedger(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodPost) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	var comando ledger.Comando
+	if err := lerJSONREST(r, &comando); err != nil {
+		escreverErroREST(w, http.StatusBadRequest, "comando_invalido", err.Error())
+		return
+	}
+	if !validarChaveIdempotencia(w, r, comando.ID) {
+		return
+	}
+	if err := a.estado.ledger.store.Preparar(comando, duracaoPreparacaoLedger); err != nil {
+		escreverErroREST(w, http.StatusConflict, "ledger_preparacao_recusada", err.Error())
+		return
+	}
+	escreverJSON(w, http.StatusOK, respostaLedger{EmpresaID: a.configuracao.EmpresaID, Status: "preparada"})
+}
+
+func (a *APIREST) confirmarLedger(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodPost) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	var dados identificarComandoLedger
+	if err := lerJSONREST(r, &dados); err != nil || dados.ID == "" {
+		escreverErroREST(w, http.StatusBadRequest, "comando_invalido", "id é obrigatório")
+		return
+	}
+	if !validarChaveIdempotencia(w, r, dados.ID) {
+		return
+	}
+	registro, err := a.estado.ledger.store.Confirmar(dados.ID)
+	if err != nil {
+		escreverErroREST(w, http.StatusConflict, "ledger_confirmacao_recusada", err.Error())
+		return
+	}
+	escreverJSON(w, http.StatusOK, respostaLedger{EmpresaID: a.configuracao.EmpresaID, Status: "confirmada", Registro: registro})
+}
+
+func (a *APIREST) abortarLedger(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodPost) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	var dados identificarComandoLedger
+	if err := lerJSONREST(r, &dados); err != nil || dados.ID == "" {
+		escreverErroREST(w, http.StatusBadRequest, "comando_invalido", "id é obrigatório")
+		return
+	}
+	if !validarChaveIdempotencia(w, r, dados.ID) {
+		return
+	}
+	if err := a.estado.ledger.store.Abortar(dados.ID); err != nil {
+		escreverErroREST(w, http.StatusConflict, "ledger_aborto_recusado", err.Error())
+		return
+	}
+	escreverJSON(w, http.StatusOK, respostaLedger{EmpresaID: a.configuracao.EmpresaID, Status: "abortada"})
+}
+
+func (a *APIREST) registrosLedger(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodGet) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	escreverJSON(w, http.StatusOK, a.estado.ledger.store.Registros())
+}
+
+func (a *APIREST) auditoriaLedger(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodGet) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	escreverJSON(w, http.StatusOK, a.estado.ledger.Resumo())
+}
+
+func (a *APIREST) saldoLedger(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodGet) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	carteira := strings.TrimSpace(r.URL.Query().Get("wallet"))
+	if carteira == "" {
+		escreverErroREST(w, http.StatusBadRequest, "carteira_obrigatoria", "wallet é obrigatório")
+		return
+	}
+	escreverJSON(w, http.StatusOK, map[string]any{"carteira_id": carteira, "saldo": a.estado.ledger.store.Saldo(carteira)})
+}
+
+func (a *APIREST) reputacaoLedger(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodGet) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	alvo := strings.TrimSpace(r.URL.Query().Get("user"))
+	if alvo == "" {
+		escreverErroREST(w, http.StatusBadRequest, "usuario_obrigatorio", "user é obrigatório")
+		return
+	}
+	escreverJSON(w, http.StatusOK, map[string]any{"usuario_id": alvo, "eventos": a.estado.ledger.store.Reputacao(alvo)})
 }
 
 func (a *APIREST) resumoTransacoes(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +290,7 @@ func lerIdentificacaoTransacao(w http.ResponseWriter, r *http.Request) (comum.Id
 	return dados, true
 }
 
+// validarChaveIdempotencia valida se a chave de idempotência é válida.
 func validarChaveIdempotencia(w http.ResponseWriter, r *http.Request, transacaoID string) bool {
 	chave := strings.TrimSpace(r.Header.Get(comum.CabecalhoIdempotencia))
 	if chave == "" {

@@ -1,185 +1,125 @@
-# VaiJunto - Consórcio de Caronas
+# VaiJunto 3 — Consórcio distribuído com ledger
 
-Projeto desenvolvido para o Problema 2 da disciplina TEC502.
+Projeto do Problema 3 de TEC502, construído sobre a arquitetura distribuída do VaiJunto 2. O V3 mantém cada empresa responsável por seus usuários, caronas, reservas e assentos e acrescenta uma blockchain permissionada (ledger replicado) para identidade, créditos, pagamentos em escrow e reputação.
 
-O sistema conecta empresas regionais de caronas sem usar servidor central ou banco de dados compartilhado. Cada empresa mantém seus usuários, caronas e reservas, mas coopera com as demais para buscar e confirmar viagens com vários trechos.
+## O que foi preservado e evoluído
+
+| Base do seu VaiJunto 2 | Evolução no VaiJunto 3 |
+|---|---|
+| Três empresas independentes | Uma réplica do ledger em cada empresa |
+| TCP + JSON entre cliente e empresa | Comandos financeiros assinados pelo cliente |
+| REST + JSON entre empresas | Protocolo de consenso por quórum 2 de 3 |
+| Reserva distribuída em duas fases | Escrow confirmado antes da decisão da reserva |
+| Estado e recuperação próprios | Ledger durável, auditável e sincronizado |
+| Idempotência e compensação | Nonce, hash encadeado e rejeição de gasto duplo |
+| Simulador concorrente | Testes de consenso, fraude, adulteração e fluxo completo |
+
+Não há servidor central nem banco compartilhado. O ledger também é distribuído: cada empresa valida os mesmos comandos e mantém sua própria réplica.
 
 ## Arquitetura
 
-O projeto executa três empresas:
-
-- CaronasGo (`empresa-a`)
-- LulaTransportes (`empresa-b`)
-- TetraCaronas (`empresa-c`)
-
 ```mermaid
 flowchart LR
-    M[Motorista] <-->|TCP + JSON| A[CaronasGo]
-    P[Passageiro] <-->|TCP + JSON| A
-    A <--> |REST + JSON| B[LulaTransportes]
-    A <--> |REST + JSON| C[TetraCaronas]
-    B <--> |REST + JSON| C
-    A --> DA[(Dados A)]
-    B --> DB[(Dados B)]
-    C --> DC[(Dados C)]
+    P[Passageiro] <-->|TCP + JSON| A[CaronasGo]
+    M[Motorista] <-->|TCP + JSON| A
+    A <-->|REST: reservas + ledger| B[LulaTransportes]
+    A <-->|REST: reservas + ledger| C[TetraCaronas]
+    B <-->|REST: reservas + ledger| C
+    A --> DA[(Estado + ledger A)]
+    B --> DB[(Estado + ledger B)]
+    C --> DC[(Estado + ledger C)]
 ```
 
-Motoristas e passageiros se conectam apenas ao servidor da própria empresa. A comunicação com outras empresas é responsabilidade do servidor.
+As empresas são `empresa-a` (CaronasGo), `empresa-b` (LulaTransportes) e `empresa-c` (TetraCaronas). Motorista e passageiro se conectam somente à empresa escolhida. O servidor consulta os pares, coordena reservas quando necessário e replica operações do ledger. Uma empresa pode falhar e as outras continuam atendendo; operações do ledger avançam com duas réplicas disponíveis.
 
-Cada instância possui:
+## Fluxos principais
 
-- servidor TCP para os clientes;
-- API REST para o consórcio;
-- arquivos de dados e logs próprios;
-- controle local dos assentos de suas caronas.
+### Cadastro e identidade
 
-Não existe coordenador fixo. Em cada reserva, o servidor da empresa do passageiro assume temporariamente a coordenação.
+1. O cliente gera localmente um par de chaves Ed25519.
+2. O identificador da carteira é derivado da chave pública.
+3. O cadastro envia uma declaração de identidade assinada.
+4. O consórcio valida e confirma a identidade por quórum.
+5. A chave privada permanece em `identidades/` no computador do usuário.
 
-## Problema 1 x Problema 2
+As senhas são armazenadas com bcrypt. Hashes SHA-256 da versão anterior ainda são aceitos uma vez e migrados automaticamente após login bem-sucedido.
 
-No Problema 1, usuários, caronas e reservas ficavam em um único servidor. A segunda etapa distribui esses dados entre empresas independentes e permite montar uma viagem com trechos de todas elas.
-
-### Mudança de arquitetura
+### Reserva e pagamento
 
 ```mermaid
-flowchart LR
-    subgraph P1["Problema 1 - arquitetura centralizada"]
-        M1[Motorista] -->|TCP| S1[Servidor VaiJunto]
-        P1C[Passageiro] -->|TCP| S1
-        S1 --> D1[(Usuários, caronas e reservas)]
-    end
-
-    subgraph P2["Problema 2 - arquitetura distribuída"]
-        M2[Motorista] -->|TCP| A[CaronasGo]
-        P2C[Passageiro] -->|TCP| A
-        A <-->|REST| B[LulaTransportes]
-        A <-->|REST| C[TetraCaronas]
-        B <-->|REST| C
-        A --> DA[(Dados A)]
-        B --> DB[(Dados B)]
-        C --> DC[(Dados C)]
-    end
+sequenceDiagram
+    participant P as Passageiro
+    participant C as Empresa coordenadora
+    participant L as Ledger 2/3
+    participant E as Empresas dos trechos
+    P->>C: reserva + escrow assinado
+    C->>E: prepare dos assentos
+    E-->>C: todos preparados
+    C->>L: bloquear créditos em escrow
+    L-->>C: confirmado por quórum
+    C->>C: persistir decisão
+    C->>E: commit idempotente
+    C-->>P: reserva confirmada
 ```
 
-| Aspecto | Problema 1 | Problema 2 |
-|---|---|---|
-| Organização | Um servidor central | Três servidores independentes |
-| Dados | Um estado compartilhado por todos | Cada empresa mantém apenas seus dados |
-| Cliente | Conecta ao servidor central | Conecta somente à própria empresa |
-| Comunicação | TCP entre cliente e servidor | TCP com clientes e REST entre empresas |
-| Busca | Consulta somente a memória local | Combina catálogos recebidos dos pares |
-| Reserva | Operação local protegida por mutex | Transação distribuída em duas fases |
-| Coordenador | O próprio servidor central | Servidor do passageiro, escolhido por reserva |
-| Precedência | Ordem processada pelo mutex central | Ordem processada pelo proprietário do assento |
-| Falha | Pode interromper toda a plataforma | Afeta apenas operações dependentes da empresa caída |
-| Recuperação | Recarrega um único estado | Reconcilia decisões persistidas entre participantes |
+O escrow descreve exatamente um beneficiário por trecho. O servidor rejeita mudança de preço, motorista, rota, assinatura, nonce ou carteira. No início da corrida, o motorista marca os passageiros que realmente embarcaram e assina esse registro. O pagamento só é liquidado quando todos os trechos do itinerário possuem presença comprovada.
 
-### Mudança no fluxo da reserva
+### Cancelamento
 
-```mermaid
-flowchart TB
-    subgraph R1["Problema 1 - confirmação local"]
-        C1[Passageiro confirma] --> S1[Servidor verifica todos os trechos]
-        S1 --> L1[Mutex protege as vagas]
-        L1 --> V1{Todos disponíveis?}
-        V1 -->|Sim| OK1[Cria a reserva]
-        V1 -->|Não| F1[Recusa sem alterar vagas]
-    end
+- Com pelo menos 24 horas de antecedência: devolução integral.
+- Com menos de 24 horas: 80% retorna ao passageiro e 20% é distribuído aos motoristas dos trechos.
+- Cancelamento pelo motorista: devolução integral e invalidação distribuída da reserva.
 
-    subgraph R2["Problema 2 - confirmação distribuída"]
-        C2[Passageiro confirma] --> CO[Servidor da empresa coordena]
-        CO --> PR[Prepare em cada empresa]
-        PR --> V2{Todas prepararam?}
-        V2 -->|Sim| DC2[Persiste decisão de commit]
-        DC2 --> CM[Confirma todos os participantes]
-        V2 -->|Não| AB[Aborta as preparações]
-    end
-```
+### Reputação
 
-| Situação | Problema 1 | Problema 2 |
-|---|---|---|
-| Dois passageiros disputam a última vaga | O mutex central escolhe um vencedor | O servidor dono da carona escolhe um vencedor |
-| Um trecho fica indisponível | A operação local é desfeita | O coordenador envia abort aos participantes |
-| Servidor cai durante a reserva | A plataforma inteira fica indisponível | As empresas independentes continuam funcionando |
-| Resposta se perde | O cliente pode consultar o servidor central | O coordenador consulta o estado da transação e repete com idempotência |
-| Motorista cancela uma carona | O servidor altera a reserva local | O cancelamento é propagado e retomado após falhas |
+A avaliação é um comando assinado. Só é aceita após uma reserva concluída e quando autor e avaliado participaram do itinerário registrado. Os eventos ficam no ledger e podem ser auditados por qualquer empresa.
 
-O ganho da nova arquitetura é a independência entre as empresas. O custo é a necessidade de timeouts, idempotência, persistência das decisões e recuperação de transações incompletas.
+### Itens do quadro da sessão
 
-## Funcionalidades
+| Item | Implementação no V3 |
+|---|---|
+| `add token` | emissão assinada `emitir_creditos`; passageiro recebe saldo inicial de demonstração |
+| blockchain com tokens | saldos, escrows, emissões e liquidações encadeados e replicados |
+| registros de viagens | `registrar_viagem`, assinado pelo motorista com as presenças |
+| iniciar corrida | opção no terminal do motorista, com conferência de cada passageiro |
+| avaliações | evento assinado e permitido somente após viagem comprovada |
+| impedir adulteração | Ed25519, nonce, hashes predecessores e auditoria na inicialização |
 
-### Motorista
+## Como o ledger funciona
 
-- criar conta e autenticar-se;
-- publicar carona com rota, horário, assentos, duração e preço por trecho;
-- consultar caronas e passageiros;
-- cancelar uma carona.
+Cada registro contém o comando assinado, os hashes anteriores dos recursos afetados, o hash do novo registro e o instante de confirmação. Para inserir um comando:
 
-Quando uma carona distribuída é cancelada, o coordenador invalida a reserva completa e devolve os assentos dos outros trechos. Se o coordenador estiver fora do ar, a invalidação é persistida e repetida após sua recuperação.
+1. cada réplica valida assinatura, identidade, nonce e regra de negócio;
+2. os recursos envolvidos são bloqueados durante o `prepare`;
+3. duas das três réplicas precisam aceitar;
+4. o comando é confirmado nas réplicas preparadas;
+5. a réplica que esteve fora sincroniza os registros ao retornar.
 
-### Passageiro
+São rejeitados: assinatura inválida, chave diferente da identidade registrada, nonce repetido, saldo insuficiente, alteração do histórico, pagamento duplicado, escrow incompatível e reputação sem participação comprovada.
 
-- criar conta e autenticar-se;
-- buscar viagens diretas ou com conexões;
-- combinar trechos de empresas diferentes;
-- confirmar todos os trechos de forma atômica;
-- consultar e cancelar reservas.
+Detalhes: [docs/LEDGER.md](docs/LEDGER.md) e [docs/SEGURANCA.md](docs/SEGURANCA.md).
 
-Uma empresa indisponível produz uma busca parcial. As opções que não dependem dela continuam sendo exibidas.
-
-## Reserva distribuída
-
-A confirmação utiliza um protocolo em duas fases adaptado:
-
-1. O coordenador separa os trechos por empresa.
-2. Os participantes são preparados em ordem de ID.
-3. Cada empresa verifica e bloqueia seus próprios assentos.
-4. Se todas aceitarem, o coordenador persiste a decisão e envia o commit.
-5. Se alguma recusar, as preparações anteriores são abortadas.
-
-O servidor proprietário do trecho decide a precedência. A primeira preparação processada sob o mutex local recebe o último assento; relógios de máquinas diferentes não são comparados.
-
-Preparações possuem prazo de expiração. As decisões do coordenador, os estados dos participantes e os cancelamentos pendentes são persistidos para permitir recuperação após uma queda.
-
-As operações REST mutáveis exigem:
+## Organização
 
 ```text
-Idempotency-Key: <transacao_id>
+cliente/       terminal do passageiro
+motorista/     terminal do motorista
+servidor/      TCP, REST, reservas, recuperação e integração do ledger
+ledger/        comandos, assinaturas, validação, estado e persistência
+comum/         protocolo e identidade compartilhados
+preparador/    criação do itinerário distribuído da demonstração
+simulador/     concorrência, métricas e injeção de falhas
+terminal/      utilitários dos menus
+scripts/       preparação, testes e validação da entrega
+docs/          documentação técnica e roteiro de apresentação
+dados/         estado isolado de cada empresa
+logs/          logs isolados de cada empresa
+identidades/   chaves privadas locais; não versionar
 ```
-
-Repetir uma operação com a mesma transação não desconta ou devolve o assento novamente.
-
-## Organização do projeto
-
-```text
-cliente/       cliente de terminal do passageiro
-motorista/     cliente de terminal do motorista
-servidor/      TCP, REST, regras, persistência e recuperação
-comum/         modelos e mensagens compartilhadas
-simulador/     carga concorrente, métricas e injeção de falhas
-preparador/    criação do cenário distribuído de demonstração
-terminal/      leitura e formatação dos menus
-scripts/       preparação e validação automatizada
-docs/          especificação da API e do simulador
-```
-
-Documentação técnica:
-
-- [API REST entre empresas](docs/API_REST.md)
-- [Simulador de carga e falhas](docs/SIMULADOR.md)
-- [Roteiro de testes e demonstração em três máquinas](docs/roteiro_inicializacao.md)
-- [Execução com Docker e rede](DOCKER.md)
-
-## Requisitos
-
-- Go 1.22 ou superior; ou
-- Docker Engine/Desktop com Docker Compose v2.
-
-O projeto utiliza apenas a biblioteca padrão do Go.
 
 ## Execução com Docker
 
-Na raiz do projeto:
+Requisitos: Docker Desktop/Engine e Docker Compose v2.
 
 ```powershell
 docker compose build
@@ -187,163 +127,120 @@ docker compose up -d empresa-a empresa-b empresa-c
 docker compose ps
 ```
 
-Portas publicadas:
-
 | Empresa | TCP | REST |
 |---|---:|---:|
 | CaronasGo | 9001 | 8081 |
 | LulaTransportes | 9002 | 8082 |
 | TetraCaronas | 9003 | 8083 |
 
-Abrir o cliente do motorista:
+Preparar as três caronas da apresentação:
+
+```powershell
+.\scripts\preparar-demonstracao.ps1 -Data "2026-12-05"
+```
+
+Abrir os clientes da CaronasGo:
 
 ```powershell
 docker compose run --rm --no-deps motorista
-```
-
-Abrir o cliente do passageiro:
-
-```powershell
 docker compose run --rm --no-deps cliente
 ```
 
-Encerrar os servidores:
+Crie contas novas pelos menus para que as identidades criptográficas sejam geradas. O passageiro recebe 100.000 centavos de crédito de demonstração.
+
+Auditar uma réplica:
 
 ```powershell
-docker compose down
+Invoke-RestMethod http://127.0.0.1:8081/api/v1/ledger/audit
 ```
 
-Os dados permanecem nas pastas locais `dados/` e `logs/`.
-
-## Cenário de demonstração
-
-O preparador publica três caronas compatíveis:
-
-```text
-Salvador
-  -> Feira de Santana
-  -> Vitória da Conquista
-  -> Montes Claros
-```
-
-Cada trecho pertence a uma empresa diferente.
-
-```powershell
-.\scripts\preparar-demonstracao.ps1 -Data "2026-11-05"
-```
-
-O script completo prepara o cenário, disputa o último assento, derruba a LulaTransportes, restaura o servidor e verifica o estado final:
-
-```powershell
-.\scripts\testar-docker-completo.ps1 -Data "2026-11-05"
-```
-
-Os relatórios são gravados em `relatorios/` nos formatos JSON e CSV.
+Encerrar com `docker compose down`. Dados, logs e identidades continuam nos diretórios montados. Mais opções: [DOCKER.md](DOCKER.md).
 
 ## Execução pelo código-fonte
 
-Servidor:
+Requisitos: Go 1.26 ou versão compatível com o `go.mod`.
 
 ```powershell
 go run ./servidor
-```
-
-Motorista e passageiro, em terminais separados:
-
-```powershell
 go run ./motorista
 go run ./cliente
 ```
 
-Por padrão, os clientes usam `127.0.0.1:9000`. O endereço pode ser alterado com `VAIJUNTO_SERVER`.
+Por padrão, os clientes usam `127.0.0.1:9000`. Altere com `VAIJUNTO_SERVER`.
 
-Contas iniciais:
-
-| Perfil | Usuário | Senha |
-|---|---|---|
-| Motorista | `motorista` | `1234` |
-| Passageiro | `cliente` | `1234` |
-
-## Configuração do servidor
-
-| Variável | Padrão | Uso |
-|---|---|---|
-| `VAIJUNTO_ADDR` | `:9000` | endereço TCP |
-| `VAIJUNTO_REST_ADDR` | `:8080` | endereço REST |
-| `VAIJUNTO_REST_TIMEOUT` | `2s` | timeout entre empresas |
-| `VAIJUNTO_PARES` | vazio | pares no formato `id=url` |
-| `VAIJUNTO_EMPRESA_ID` | `vaijunto` | identificador da empresa |
-| `VAIJUNTO_EMPRESA_NOME` | `VaiJunto` | nome exibido |
-| `VAIJUNTO_DADOS_DIR` | `dados/<id>` | dados exclusivos |
-| `VAIJUNTO_LOGS_DIR` | `logs/<id>` | logs exclusivos |
-
-Exemplo de pares:
-
-```text
-empresa-b=http://empresa-b:8080,empresa-c=http://empresa-c:8080
-```
-
-## API REST
-
-Principais recursos:
-
-| Método | Recurso | Uso |
-|---|---|---|
-| `GET` | `/api/v1/health` | saúde da empresa |
-| `GET` | `/api/v1/consortium/health` | saúde dos pares |
-| `GET` | `/api/v1/rides/search` | catálogo de trechos locais |
-| `POST` | `/api/v1/reservations/prepare` | preparar assentos |
-| `POST` | `/api/v1/reservations/commit` | confirmar transação |
-| `POST` | `/api/v1/reservations/abort` | desfazer transação |
-| `POST` | `/api/v1/reservations/invalidate` | cancelar por decisão do motorista |
-| `GET` | `/api/v1/reservations/status` | consultar transação |
-| `GET` | `/api/v1/diagnostics/transactions` | diagnóstico agregado |
-
-O contrato completo, exemplos e diagrama de sequência estão em [docs/API_REST.md](docs/API_REST.md).
-
-## Testes
-
-```powershell
-go test ./...
-go vet ./...
-```
-
-A suíte cobre, entre outros casos:
-
-- disputa simultânea pelo último assento;
-- reserva com três empresas;
-- falha durante preparação e commit;
-- recuperação do coordenador;
-- expiração de bloqueios;
-- resposta REST perdida;
-- cancelamento distribuído do motorista;
-- recuperação de cancelamento pendente;
-- validação da chave de idempotência;
-- persistência após reinicialização.
-
-Para validar os arquivos e a configuração antes da apresentação:
+## Testes e validação
 
 ```powershell
 .\scripts\validar-entrega.ps1
 ```
 
-## Persistência
+Sem Docker instalado: `.\scripts\validar-entrega.ps1 -SemDocker`.
 
-Cada empresa mantém:
+Teste integrado com Docker, concorrência e falha de empresa:
 
-```text
-dados/<empresa>/usuarios.json
-dados/<empresa>/estado.json
-logs/<empresa>/servidor.log
+```powershell
+.\scripts\testar-docker-completo.ps1 -Data "2026-12-05"
 ```
 
-O estado inclui caronas, reservas, disponibilidade, transações e cancelamentos pendentes. Sessões e resultados temporários de busca permanecem apenas em memória.
+A suíte cobre reserva local e distribuída, disputa do último assento, falha e recuperação, quórum 2 de 3, sincronização atrasada, assinatura inválida, nonce repetido, gasto duplo, liquidação para vários motoristas, cancelamentos, reputação, adulteração do ledger e o fluxo completo.
 
-## Limitações
+Comandos diretos:
 
-- A interface é de terminal.
-- A descoberta dos pares é configurada por variável de ambiente.
-- A API REST não utiliza TLS nem autenticação entre empresas.
-- As senhas usam SHA-256 simples, suficiente apenas para o protótipo acadêmico.
-- A persistência em JSON não substitui um banco transacional.
-- A queda de energia durante a troca do arquivo de estado ainda pode exigir recuperação manual.
+```powershell
+go vet ./...
+go test -count=1 ./...
+go build ./...
+```
+
+## Configuração
+
+| Variável | Padrão | Finalidade |
+|---|---|---|
+| `VAIJUNTO_ADDR` | `:9000` | endereço TCP dos clientes |
+| `VAIJUNTO_REST_ADDR` | `:8080` | endereço REST do consórcio |
+| `VAIJUNTO_REST_TIMEOUT` | `2s` | timeout por chamada entre empresas |
+| `VAIJUNTO_PARES` | vazio | pares `id=url` separados por vírgula |
+| `VAIJUNTO_EMPRESA_ID` | `vaijunto` | ID estável da empresa |
+| `VAIJUNTO_EMPRESA_NOME` | `VaiJunto` | nome exibido |
+| `VAIJUNTO_DADOS_DIR` | `dados/<id>` | dados exclusivos da empresa |
+| `VAIJUNTO_LOGS_DIR` | `logs/<id>` | logs exclusivos |
+| `VAIJUNTO_LEDGER` | `<dados>/ledger.json` | réplica persistente |
+| `VAIJUNTO_LEDGER_KEY` | `<dados>/ledger-node-key.json` | chave privada do nó |
+| `VAIJUNTO_IDENTIDADES_DIR` | `identidades` | chaves privadas dos clientes |
+
+## API REST principal
+
+| Método | Recurso | Uso |
+|---|---|---|
+| `GET` | `/api/v1/health` | saúde da empresa |
+| `GET` | `/api/v1/consortium/health` | saúde dos pares |
+| `GET` | `/api/v1/rides/search` | catálogo local de trechos |
+| `POST` | `/api/v1/reservations/prepare` | preparar assentos |
+| `POST` | `/api/v1/reservations/commit` | confirmar assentos |
+| `POST` | `/api/v1/reservations/abort` | compensar reserva |
+| `POST` | `/api/v1/ledger/prepare` | validar e preparar comando |
+| `POST` | `/api/v1/ledger/commit` | confirmar comando |
+| `POST` | `/api/v1/ledger/abort` | liberar preparação |
+| `GET` | `/api/v1/ledger/records` | sincronizar registros |
+| `GET` | `/api/v1/ledger/audit` | auditar réplica local |
+| `GET` | `/api/v1/ledger/balance?wallet=` | consultar saldo |
+| `GET` | `/api/v1/ledger/reputation?user=` | consultar reputação |
+
+Contrato: [docs/API_REST.md](docs/API_REST.md).
+
+## Persistência e limites
+
+Cada empresa mantém `usuarios.json`, `estado.json`, `ledger.json`, `ledger-node-key.json` e `servidor.log`. Escritas críticas usam arquivo temporário, sincronização em disco, backup e troca atômica. Na inicialização, todo o encadeamento do ledger é validado; adulteração interrompe o servidor.
+
+Este é um protótipo acadêmico. Uma implantação pública ainda exigiria TLS/mTLS, gestão externa de segredos, controle de acesso na API, consenso tolerante a falhas bizantinas e banco transacional.
+
+## Documentação
+
+- [Ledger, consenso e regras financeiras](docs/LEDGER.md)
+- [Decisões de integração do V2 e do trabalho do colega](docs/INTEGRACAO_V2_COLEGA.md)
+- [Segurança e modelo de ameaças](docs/SEGURANCA.md)
+- [API REST entre empresas](docs/API_REST.md)
+- [Roteiro de apresentação](docs/ROTEIRO_APRESENTACAO.md)
+- [Execução em três máquinas](docs/roteiro_inicializacao.md)
+- [Simulador](docs/SIMULADOR.md)
+- [Docker](DOCKER.md)

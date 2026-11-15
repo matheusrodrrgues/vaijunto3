@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"vaijunto/comum"
+	"vaijunto/ledger"
 )
 
 type resultadoOperacao struct {
@@ -140,7 +142,19 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 	defer conexao.Fechar()
 	_ = conexao.DefinirPrazo(time.Now().Add(15 * time.Second))
 
-	resposta, err := conexao.Enviar(comum.AcaoLogin, comum.LoginDados{Usuario: config.usuario, Senha: config.senha})
+	usuarioSim := fmt.Sprintf("sim-%s-%d-%d", alvo.ID, os.Getpid(), numero)
+	identidade, cmdIdentidade, err := comum.NovaIdentidadeCliente(usuarioSim, comum.PerfilPassageiro)
+	if err != nil {
+		resultado.Categoria, resultado.Erro = "erro_identidade", err.Error()
+		return resultado
+	}
+	resposta, err := conexao.Enviar(comum.AcaoCadastro, comum.CadastroDados{Nome: "Passageiro Simulado", Usuario: usuarioSim, Senha: config.senha, Perfil: comum.PerfilPassageiro, Identidade: cmdIdentidade})
+	if err != nil || !resposta.Sucesso {
+		resultado.Categoria, resultado.Erro = "erro_cadastro", mensagemResposta(resposta, err)
+		resultado.Duracao = time.Since(inicio)
+		return resultado
+	}
+	resposta, err = conexao.Enviar(comum.AcaoLogin, comum.LoginDados{Usuario: usuarioSim, Senha: config.senha})
 	if err != nil || !resposta.Sucesso {
 		resultado.Categoria, resultado.Erro = "erro_login", mensagemResposta(resposta, err)
 		resultado.Duracao = time.Since(inicio)
@@ -153,6 +167,8 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 		return resultado
 	}
 	conexao.Token = login.Token
+	conexao.CarteiraID = login.CarteiraID
+	conexao.NonceLedger = login.NonceLedger
 
 	resposta, err = conexao.Enviar(comum.AcaoBuscarItinerarios, comum.BuscarItinerariosDados{
 		Origem: config.origem, Destino: config.destino, Data: config.data,
@@ -175,7 +191,25 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 		return resultado
 	}
 	escolhida := busca.Itinerarios[numero%len(busca.Itinerarios)]
-	resposta, err = conexao.Enviar(comum.AcaoConfirmarReserva, comum.IDDados{ID: escolhida.ID})
+	beneficiarios := make([]ledger.Beneficiario, 0, len(escolhida.Trechos))
+	for _, trecho := range escolhida.Trechos {
+		if trecho.MotoristaCarteiraID == "" {
+			resultado.Categoria, resultado.Erro = "motorista_sem_carteira", trecho.Motorista
+			return resultado
+		}
+		beneficiarios = append(beneficiarios, ledger.Beneficiario{CarteiraID: trecho.MotoristaCarteiraID, Valor: int64(trecho.PrecoCentavos), EmpresaID: trecho.EmpresaID, TrechoID: fmt.Sprintf("%s/%d", trecho.CaronaID, trecho.Indice)})
+	}
+	escrowID, err := ledger.NovoID("esc-sim")
+	if err != nil {
+		resultado.Categoria, resultado.Erro = "erro_escrow", err.Error()
+		return resultado
+	}
+	cmdEscrow, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, login.CarteiraID, login.NonceLedger+1, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: escolhida.ID, PassageiroID: login.CarteiraID, Beneficiarios: beneficiarios}, identidade.Chaves)
+	if err != nil {
+		resultado.Categoria, resultado.Erro = "erro_assinatura", err.Error()
+		return resultado
+	}
+	resposta, err = conexao.Enviar(comum.AcaoConfirmarReserva, comum.ConfirmarReservaDados{ID: escolhida.ID, Escrow: cmdEscrow})
 	if err != nil || !resposta.Sucesso {
 		resultado.Categoria, resultado.Erro = "reserva_recusada", mensagemResposta(resposta, err)
 		resultado.Duracao = time.Since(inicio)

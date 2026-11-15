@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"vaijunto/comum"
+	"vaijunto/ledger"
 	"vaijunto/terminal"
 )
 
@@ -17,12 +18,33 @@ func confirmarReserva(conexao *comum.ConexaoTCP, itinerario comum.Itinerario) {
 		return
 	}
 
-	// Envia só o código da opção. O servidor já conhece os trechos e o preço
-	// e vai conferir se ainda há vagas antes de aceitar.
-	resposta, err := conexao.Enviar(comum.AcaoConfirmarReserva, comum.IDDados{ID: itinerario.ID})
+	if conexao.Identidade == nil || conexao.CarteiraID == "" {
+		fmt.Println("Esta conta não possui chave criptográfica para autorizar pagamentos.")
+		return
+	}
+	escrowID, err := ledger.NovoID("esc")
+	if err != nil {
+		fmt.Println("Não foi possível criar a ordem de pagamento:", err)
+		return
+	}
+	beneficiarios := make([]ledger.Beneficiario, 0, len(itinerario.Trechos))
+	for _, trecho := range itinerario.Trechos {
+		if trecho.MotoristaCarteiraID == "" {
+			fmt.Printf("O motorista %s ainda não possui carteira no ledger.\n", trecho.Motorista)
+			return
+		}
+		beneficiarios = append(beneficiarios, ledger.Beneficiario{CarteiraID: trecho.MotoristaCarteiraID, Valor: int64(trecho.PrecoCentavos), EmpresaID: trecho.EmpresaID, TrechoID: fmt.Sprintf("%s/%d", trecho.CaronaID, trecho.Indice)})
+	}
+	comando, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, conexao.CarteiraID, conexao.NonceLedger+1, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: itinerario.ID, PassageiroID: conexao.CarteiraID, Beneficiarios: beneficiarios}, conexao.Identidade.Chaves)
+	if err != nil {
+		fmt.Println("Não foi possível assinar o pagamento:", err)
+		return
+	}
+	resposta, err := conexao.Enviar(comum.AcaoConfirmarReserva, comum.ConfirmarReservaDados{ID: itinerario.ID, Escrow: comando})
 	if !mostrarErro(resposta, err) {
 		return
 	}
+	conexao.NonceLedger++
 	reserva, err := comum.LerDados[comum.Reserva](resposta)
 	if err != nil {
 		fmt.Println("Resposta do servidor inválida:", err)

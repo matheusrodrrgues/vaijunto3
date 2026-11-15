@@ -32,6 +32,8 @@ type ConfiguracaoServidor struct {
 	ArquivoUsuarios string
 	ArquivoEstado   string
 	ArquivoLog      string
+	ArquivoLedger   string
+	ArquivoChaveNo  string
 }
 
 // EmpresaRemota identifica um servidor participante do consórcio. A URLBase
@@ -74,6 +76,8 @@ func carregarConfiguracaoServidor() (ConfiguracaoServidor, error) { // Carrega a
 		ArquivoUsuarios: valorAmbiente("VAIJUNTO_USUARIOS", filepath.Join(diretorioDados, "usuarios.json")),
 		ArquivoEstado:   valorAmbiente("VAIJUNTO_ESTADO", filepath.Join(diretorioDados, "estado.json")),
 		ArquivoLog:      valorAmbiente("VAIJUNTO_LOG", filepath.Join(diretorioLogs, "servidor.log")),
+		ArquivoLedger:   valorAmbiente("VAIJUNTO_LEDGER", filepath.Join(diretorioDados, "ledger.json")),
+		ArquivoChaveNo:  valorAmbiente("VAIJUNTO_LEDGER_KEY", filepath.Join(diretorioDados, "ledger-node-key.json")),
 	}
 	if err := configuracao.validar(); err != nil {
 		return ConfiguracaoServidor{}, err
@@ -97,15 +101,15 @@ func (c ConfiguracaoServidor) validar() error { // Valida a configuração do se
 	if c.TimeoutREST <= 0 {
 		return errors.New("o timeout REST deve ser positivo")
 	}
-	if strings.TrimSpace(c.ArquivoUsuarios) == "" || strings.TrimSpace(c.ArquivoEstado) == "" || strings.TrimSpace(c.ArquivoLog) == "" {
-		return errors.New("os caminhos de usuários, estado e log são obrigatórios")
+	if strings.TrimSpace(c.ArquivoUsuarios) == "" || strings.TrimSpace(c.ArquivoEstado) == "" || strings.TrimSpace(c.ArquivoLog) == "" || strings.TrimSpace(c.ArquivoLedger) == "" || strings.TrimSpace(c.ArquivoChaveNo) == "" {
+		return errors.New("os caminhos de usuários, estado, ledger, chave e log são obrigatórios")
 	}
 	return nil
 }
 
 // interpretarPares recebe itens no formato empresa-b=http://empresa-b:8080.
 // A ordenação torna logs, testes e respostas independentes da ordem do ambiente.
-func interpretarPares(valor, empresaLocal string) ([]EmpresaRemota, error) {
+func interpretarPares(valor, empresaLocal string) ([]EmpresaRemota, error) { // Interpreta a variável de ambiente VAIJUNTO_PARES
 	valor = strings.TrimSpace(valor)
 	if valor == "" {
 		return []EmpresaRemota{}, nil

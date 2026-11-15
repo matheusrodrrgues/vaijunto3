@@ -24,7 +24,7 @@ func main() {
 	var empresas, data, usuario, senha string
 	var assentos int
 	flag.StringVar(&empresas, "empresas", valorAmbiente("VAIJUNTO_PREP_EMPRESAS", "empresa-a=127.0.0.1:9001,empresa-b=127.0.0.1:9002,empresa-c=127.0.0.1:9003"), "IDs e endereços TCP")
-	flag.StringVar(&data, "data", "2026-11-05", "data da viagem no formato AAAA-MM-DD")
+	flag.StringVar(&data, "data", "2026-12-05", "data da viagem no formato AAAA-MM-DD")
 	flag.StringVar(&usuario, "usuario", "motorista", "usuário motorista existente nas empresas")
 	flag.StringVar(&senha, "senha", "1234", "senha do motorista")
 	flag.IntVar(&assentos, "assentos", 1, "assentos de cada carona")
@@ -53,7 +53,7 @@ func main() {
 		if !existe {
 			encerrar(fmt.Errorf("endereço de %s não foi informado", trecho.EmpresaID))
 		}
-		carona, criada, err := garantirCarona(endereco, usuario, senha, data, assentos, trecho)
+		carona, criada, err := garantirCarona(endereco, usuario+"-"+trecho.EmpresaID, senha, data, assentos, trecho)
 		if err != nil {
 			encerrar(fmt.Errorf("%s: %w", trecho.EmpresaID, err))
 		}
@@ -76,7 +76,21 @@ func garantirCarona(endereco, usuario, senha, data string, assentos int, trecho 
 
 	resposta, err := conexao.Enviar(comum.AcaoLogin, comum.LoginDados{Usuario: usuario, Senha: senha})
 	if err != nil || !resposta.Sucesso {
-		return comum.Carona{}, false, fmt.Errorf("login: %s", mensagem(resposta, err))
+		identidade, comando, erro := comum.NovaIdentidadeCliente(usuario, comum.PerfilMotorista)
+		if erro != nil {
+			return comum.Carona{}, false, erro
+		}
+		cadastro, erro := conexao.Enviar(comum.AcaoCadastro, comum.CadastroDados{Nome: "Motorista " + trecho.EmpresaID, Usuario: usuario, Senha: senha, Perfil: comum.PerfilMotorista, Identidade: comando})
+		if erro != nil || !cadastro.Sucesso {
+			return comum.Carona{}, false, fmt.Errorf("cadastro: %s", mensagem(cadastro, erro))
+		}
+		if erro := comum.SalvarIdentidadeCliente(identidade); erro != nil {
+			return comum.Carona{}, false, erro
+		}
+		resposta, err = conexao.Enviar(comum.AcaoLogin, comum.LoginDados{Usuario: usuario, Senha: senha})
+		if err != nil || !resposta.Sucesso {
+			return comum.Carona{}, false, fmt.Errorf("login após cadastro: %s", mensagem(resposta, err))
+		}
 	}
 	login, err := comum.LerDados[comum.LoginResposta](resposta)
 	if err != nil {

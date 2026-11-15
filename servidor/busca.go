@@ -14,18 +14,24 @@ import (
 // Cada aresta representa um trecho que pode entrar na viagem. A empresa faz
 // parte da identidade porque servidores distintos podem gerar o mesmo ID local.
 type aresta struct {
-	empresaID     string
-	caronaID      string
-	indice        int
-	motorista     string
-	data          string
-	origem        string
-	destino       string
-	saida         time.Time
-	chegada       time.Time
-	precoCentavos int
-	vagas         int
+	empresaID           string
+	caronaID            string
+	indice              int
+	motorista           string
+	motoristaCarteiraID string
+	data                string
+	origem              string
+	destino             string
+	saida               time.Time
+	chegada             time.Time
+	precoCentavos       int
+	vagas               int
 }
+
+// APAGAR DEPOIS
+// cidade = vértice
+// trecho de carona = aresta direcionada
+// itinerário = caminho entre origem e destino
 
 // BuscarItinerarios preserva a interface usada pelas operações do Problema 1.
 func (e *Estado) BuscarItinerarios(token string, dados comum.BuscarItinerariosDados) ([]comum.Itinerario, error) {
@@ -149,9 +155,14 @@ func (e *Estado) montarArestasSemLock(data string) []aresta {
 		for i := 0; i < len(carona.Rota)-1; i++ {
 			chegada := momento.Add(time.Duration(carona.DuracoesMin[i]) * time.Minute)
 			if carona.DisponiveisPorTrecho[i] > 0 {
+				carteiraMotorista := ""
+				if motorista, ok := e.usuarios[carona.Motorista]; ok {
+					carteiraMotorista = motorista.CarteiraID
+				}
 				lista = append(lista, aresta{
 					empresaID: e.empresaID, caronaID: carona.ID, indice: i, motorista: carona.Motorista,
-					data: carona.Data, origem: carona.Rota[i], destino: carona.Rota[i+1],
+					motoristaCarteiraID: carteiraMotorista,
+					data:                carona.Data, origem: carona.Rota[i], destino: carona.Rota[i+1],
 					saida: momento, chegada: chegada, precoCentavos: carona.PrecosCentavos[i],
 					vagas: carona.DisponiveisPorTrecho[i],
 				})
@@ -174,6 +185,7 @@ func (e *Estado) ListarTrechosDisponiveisREST(data string) []comum.TrechoDisponi
 			EmpresaID: a.empresaID, CaronaID: a.caronaID, Indice: a.indice, Data: a.data,
 			Origem: a.origem, Destino: a.destino, Saida: a.saida, Chegada: a.chegada,
 			PrecoCentavos: a.precoCentavos, Vagas: a.vagas,
+			MotoristaCarteiraID: a.motoristaCarteiraID,
 		})
 	}
 	return lista
@@ -184,6 +196,7 @@ func arestaDoTrechoREST(t comum.TrechoDisponivelREST) aresta {
 		empresaID: t.EmpresaID, caronaID: t.CaronaID, indice: t.Indice, data: t.Data,
 		origem: t.Origem, destino: t.Destino, saida: t.Saida, chegada: t.Chegada,
 		precoCentavos: t.PrecoCentavos, vagas: t.Vagas,
+		motoristaCarteiraID: t.MotoristaCarteiraID,
 	}
 }
 
@@ -230,7 +243,8 @@ func transformarItinerario(caminho []aresta) comum.Itinerario { // Converte um c
 		caronasUsadas[identidadeCarona(a)] = true
 		itinerario.Trechos = append(itinerario.Trechos, comum.TrechoItinerario{
 			EmpresaID: a.empresaID, CaronaID: a.caronaID, Indice: a.indice, Motorista: a.motorista,
-			Origem: a.origem, Destino: a.destino, Saida: a.saida,
+			MotoristaCarteiraID: a.motoristaCarteiraID,
+			Origem:              a.origem, Destino: a.destino, Saida: a.saida,
 			Chegada: a.chegada, PrecoCentavos: a.precoCentavos,
 		})
 	}

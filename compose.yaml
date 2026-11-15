@@ -69,6 +69,8 @@ services:
     tty: true
     depends_on:
       - empresa-a
+    volumes:
+      - ./identidades:/app/identidades
 
   cliente:
     build:
@@ -80,6 +82,8 @@ services:
     tty: true
     depends_on:
       - empresa-a
+    volumes:
+      - ./identidades:/app/identidades
 
   simulador:
     build:

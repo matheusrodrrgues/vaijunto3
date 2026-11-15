@@ -9,6 +9,7 @@ import (
 	"vaijunto/comum"
 )
 
+// importante validar antes: Vence a primeira preparação válida processada sob o mutex do servidor proprietário do trecho.
 const (
 	duracaoBloqueioPadrao = 15 * time.Second
 	duracaoBloqueioMaxima = 60 * time.Second
@@ -32,7 +33,7 @@ func (e *Estado) PrepararTransacao(dados comum.PrepararReservaREST) (comum.Respo
 		duracao = duracaoBloqueioMaxima
 	}
 
-	e.mutex.Lock()
+	e.mutex.Lock() // Protege o retrato local e a consistência da transação.
 	if existente, ok := e.transacoes[dados.TransacaoID]; ok {
 		resposta := respostaTransacao(e.empresaID, existente)
 		coordenadorID := existente.CoordenadorID

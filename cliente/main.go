@@ -42,6 +42,12 @@ func main() {
 			listarReservas(conexao)
 		case "4":
 			cancelarReserva(conexao)
+		case "5":
+			consultarCarteira(conexao)
+		case "6":
+			avaliarMotorista(conexao)
+		case "7":
+			consultarReputacao(conexao)
 		case "0":
 			fmt.Println("Cliente passageiro encerrado.")
 			return

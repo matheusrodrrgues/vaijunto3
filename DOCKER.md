@@ -1,6 +1,6 @@
 # Execução das empresas com Docker
 
-Esta etapa executa três instâncias isoladas do servidor. Cada empresa possui identidade, diretório de dados, diretório de logs e porta externa próprios.
+Esta etapa executa três instâncias isoladas do servidor. Cada empresa possui identidade, diretório de dados, diretório de logs, réplica do ledger e porta externa próprios.
 
 ## Subir as três empresas
 
@@ -37,7 +37,7 @@ docker compose logs empresa-c
 curl http://localhost:8081/api/v1/consortium/health
 ```
 
-Cada inicialização informa o ID, o nome da empresa e os caminhos exclusivos. Publicar uma carona na CaronasGo não altera os arquivos da LulaTransportes e da TetraCaronas.
+Cada inicialização informa o ID, o nome da empresa e os caminhos exclusivos. Publicar uma carona na CaronasGo não altera o estado operacional das demais; comandos financeiros e reputacionais são replicados por quórum no ledger.
 
 ## Abrir clientes da CaronasGo
 
@@ -46,7 +46,17 @@ docker compose run --rm --no-deps motorista
 docker compose run --rm --no-deps cliente
 ```
 
-Nesta primeira etapa, os clientes do Compose apontam para `empresa-a:9000`. A seleção/configuração de outras empresas será ampliada nas etapas seguintes.
+Os clientes do Compose apontam para `empresa-a:9000` e montam `identidades/`, onde ficam as chaves privadas. Crie contas novas para a demonstração do V3.
+
+## Auditar o ledger
+
+```powershell
+Invoke-RestMethod http://localhost:8081/api/v1/ledger/audit
+Invoke-RestMethod http://localhost:8082/api/v1/ledger/audit
+Invoke-RestMethod http://localhost:8083/api/v1/ledger/audit
+```
+
+Com uma empresa parada, as outras duas ainda formam quórum. Quando ela retornar, a sincronização importa e valida os registros ausentes.
 
 ## Executar uma empresa manualmente
 

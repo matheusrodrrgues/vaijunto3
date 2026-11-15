@@ -201,6 +201,48 @@ Fornece somente contagens agregadas para a auditoria do simulador, sem expor pas
 
 Ao final da carga, `preparadas` e `coordenacoes_pendentes` devem ser iguais a zero.
 
+## Ledger distribuído
+
+Os comandos do ledger são assinados e submetidos a uma maioria simples das réplicas. Com as três empresas do projeto, são necessárias duas confirmações. Os endpoints mutáveis exigem `Idempotency-Key` igual ao ID do comando.
+
+### `POST /api/v1/ledger/prepare`
+
+Recebe um comando completo (`id`, `tipo`, `autor`, `chave_publica`, `nonce`, `criado_em`, `dados` e `assinatura`). A réplica valida a operação e bloqueia temporariamente os recursos envolvidos. Retorna `200` com status `preparada` ou `409` se assinatura, nonce, saldo, transição ou recurso forem inválidos.
+
+### `POST /api/v1/ledger/commit`
+
+```json
+{"id":"ldg-..."}
+```
+
+Confirma uma preparação e retorna o registro com hash e predecessores. A repetição pelo mesmo ID é idempotente.
+
+### `POST /api/v1/ledger/abort`
+
+```json
+{"id":"ldg-..."}
+```
+
+Libera os recursos de uma preparação que não alcançou quórum.
+
+### `GET /api/v1/ledger/records`
+
+Retorna os registros confirmados da réplica em ordem. É usado pela sincronização de uma empresa que retornou após uma falha. Cada registro é revalidado antes da importação.
+
+### `GET /api/v1/ledger/audit`
+
+Retorna a empresa, o número de registros, o resultado da auditoria e o estado materializado de saldos e escrows. O campo `auditoria` deve ser `válida`.
+
+### `GET /api/v1/ledger/balance?wallet=<id>`
+
+Retorna o saldo disponível e bloqueado de uma carteira.
+
+### `GET /api/v1/ledger/reputation?user=<id>`
+
+Retorna os eventos reputacionais verificáveis de uma identidade.
+
+O formato dos comandos e todas as regras estão em [LEDGER.md](LEDGER.md).
+
 ## Códigos gerais
 
 | Código | Significado |
@@ -218,6 +260,8 @@ Ao final da carga, `preparadas` e `coordenacoes_pendentes` devem ser iguais a ze
 | `VAIJUNTO_REST_ADDR` | `:8080` | Endereço da API REST local |
 | `VAIJUNTO_REST_TIMEOUT` | `2s` | Limite de cada chamada para outra empresa |
 | `VAIJUNTO_PARES` | `empresa-b=http://empresa-b:8080,empresa-c=http://empresa-c:8080` | IDs e URLs dos pares |
+| `VAIJUNTO_LEDGER` | `dados/<id>/ledger.json` | Arquivo da réplica local |
+| `VAIJUNTO_LEDGER_KEY` | `dados/<id>/ledger-node-key.json` | Chave Ed25519 do nó |
 
 O ID local não pode aparecer na lista de pares. IDs repetidos e URLs sem `http` ou `https` são recusados durante a inicialização.
 

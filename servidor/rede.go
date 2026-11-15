@@ -20,7 +20,8 @@ func ExecutarServidor(listener net.Listener, estado *Estado) error { // Executa 
 			}
 			return err
 		}
-		go atenderCliente(conexao, estado)
+		go atenderCliente(conexao, estado) // Atende cada cliente em uma goroutine separada,
+		// permitindo que múltiplos clientes sejam atendidos simultaneamente.
 	}
 }
 
@@ -118,11 +119,11 @@ func processarPedido(estado *Estado, pedido comum.Pedido) comum.Resposta {
 		return respostaResultado(pedido.ID, "busca concluída", resultado, err)
 
 	case comum.AcaoConfirmarReserva:
-		var dados comum.IDDados
+		var dados comum.ConfirmarReservaDados
 		if err := lerPedido(pedido, &dados); err != nil {
 			return respostaErro(pedido.ID, err)
 		}
-		reserva, err := estado.ConfirmarReserva(pedido.Token, dados.ID)
+		reserva, err := estado.ConfirmarReservaComEscrow(pedido.Token, dados.ID, dados.Escrow)
 		return respostaResultado(pedido.ID, "reserva confirmada", reserva, err)
 
 	case comum.AcaoListarReservas:
@@ -136,6 +137,42 @@ func processarPedido(estado *Estado, pedido comum.Pedido) comum.Resposta {
 		}
 		err := estado.CancelarReserva(pedido.Token, dados.ID)
 		return respostaResultado(pedido.ID, "reserva cancelada", nil, err)
+
+	case comum.AcaoConsultarCarteira:
+		carteira, err := estado.ConsultarCarteira(pedido.Token)
+		return respostaResultado(pedido.ID, "carteira consultada", carteira, err)
+
+	case comum.AcaoListarEmbarques:
+		var dados comum.IDDados
+		if err := lerPedido(pedido, &dados); err != nil {
+			return respostaErro(pedido.ID, err)
+		}
+		passageiros, err := estado.ListarEmbarques(pedido.Token, dados.ID)
+		return respostaResultado(pedido.ID, "embarques elegíveis encontrados", passageiros, err)
+
+	case comum.AcaoIniciarCorrida:
+		var dados comum.IniciarCorridaDados
+		if err := lerPedido(pedido, &dados); err != nil {
+			return respostaErro(pedido.ID, err)
+		}
+		resultado, err := estado.IniciarCorrida(pedido.Token, dados)
+		return respostaResultado(pedido.ID, "corrida iniciada e presenças registradas no ledger", resultado, err)
+
+	case comum.AcaoRegistrarAvaliacao:
+		var dados comum.AvaliacaoDados
+		if err := lerPedido(pedido, &dados); err != nil {
+			return respostaErro(pedido.ID, err)
+		}
+		err := estado.RegistrarAvaliacao(pedido.Token, dados)
+		return respostaResultado(pedido.ID, "avaliação registrada no ledger", nil, err)
+
+	case comum.AcaoConsultarReputacao:
+		var dados comum.ReputacaoConsulta
+		if err := lerPedido(pedido, &dados); err != nil {
+			return respostaErro(pedido.ID, err)
+		}
+		eventos, err := estado.ConsultarReputacao(pedido.Token, dados.UsuarioID)
+		return respostaResultado(pedido.ID, "reputação consultada", eventos, err)
 
 	default:
 		return novaResposta(pedido.ID, false, "operação desconhecida", nil)

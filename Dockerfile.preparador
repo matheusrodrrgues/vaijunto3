@@ -1,9 +1,11 @@
 FROM golang:1.27-alpine AS builder
 
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY comum ./comum
+COPY ledger ./ledger
 COPY preparador ./preparador
+RUN go mod download
 RUN CGO_ENABLED=0 go build -o /out/preparador ./preparador
 
 FROM alpine:3.22

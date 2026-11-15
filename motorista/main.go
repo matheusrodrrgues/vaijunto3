@@ -40,7 +40,13 @@ func main() {
 		case "4":
 			listarPassageiros(conexao)
 		case "5":
+			iniciarCorrida(conexao)
+		case "6":
 			cancelarCarona(conexao)
+		case "7":
+			consultarCarteira(conexao)
+		case "8":
+			consultarMinhaReputacao(conexao)
 		case "0":
 			fmt.Println("Cliente motorista encerrado.")
 			return

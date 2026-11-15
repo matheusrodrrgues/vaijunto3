@@ -170,7 +170,7 @@ Escolha uma data futura e execute uma vez, de qualquer máquina que tenha acesso
 
 ```bash
 go run ./preparador \
-  -data "2026-11-05" \
+  -data "2026-12-05" \
   -assentos 1 \
   -empresas "empresa-a=192.168.0.101:9000,empresa-b=192.168.0.102:9000,empresa-c=192.168.0.103:9000"
 ```
@@ -191,7 +191,7 @@ Como cada trecho possui um assento, várias tentativas simultâneas disputam a �
 
 ```bash
 go run ./simulador \
-  -data "2026-11-05" \
+  -data "2026-12-05" \
   -origem "Salvador" \
   -destino "Montes Claros" \
   -requisicoes 60 \

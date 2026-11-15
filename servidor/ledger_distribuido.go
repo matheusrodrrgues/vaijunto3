@@ -1,0 +1,376 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"vaijunto/ledger"
+)
+
+const duracaoPreparacaoLedger = 20 * time.Second
+
+type LedgerDistribuido struct {
+	mu      sync.Mutex
+	empresa string
+	noID    string
+	chaves  ledger.ParDeChaves
+	store   *ledger.Store
+	pares   []EmpresaRemota
+	cliente *http.Client
+}
+
+type respostaLedger struct {
+	EmpresaID string          `json:"empresa_id"`
+	Status    string          `json:"status"`
+	Registro  ledger.Registro `json:"registro,omitempty"`
+	Erro      string          `json:"erro,omitempty"`
+}
+
+type identificarComandoLedger struct {
+	ID string `json:"id"`
+}
+
+type resumoLedger struct {
+	EmpresaID string                   `json:"empresa_id"`
+	Registros int                      `json:"registros"`
+	Auditoria string                   `json:"auditoria"`
+	Saldos    map[string]ledger.Saldo  `json:"saldos,omitempty"`
+	Escrows   map[string]ledger.Escrow `json:"escrows,omitempty"`
+	Viagens   []ledger.EventoViagem    `json:"viagens,omitempty"`
+}
+
+func NovoLedgerDistribuido(cfg ConfiguracaoServidor) (*LedgerDistribuido, error) {
+	chaves, err := carregarOuCriarChavesNo(cfg.ArquivoChaveNo)
+	if err != nil {
+		return nil, err
+	}
+	emissores := map[string]string{"node:" + cfg.EmpresaID: ""}
+	for _, par := range cfg.Pares {
+		emissores["node:"+par.ID] = ""
+	}
+	store, err := ledger.Abrir(cfg.ArquivoLedger, emissores)
+	if err != nil {
+		return nil, err
+	}
+	return &LedgerDistribuido{
+		empresa: cfg.EmpresaID,
+		noID:    "node:" + cfg.EmpresaID,
+		chaves:  chaves,
+		store:   store,
+		pares:   append([]EmpresaRemota(nil), cfg.Pares...),
+		cliente: &http.Client{Timeout: cfg.TimeoutREST},
+	}, nil
+}
+
+func carregarOuCriarChavesNo(caminho string) (ledger.ParDeChaves, error) {
+	brutos, err := os.ReadFile(caminho)
+	if err == nil {
+		var chaves ledger.ParDeChaves
+		if json.Unmarshal(brutos, &chaves) != nil || chaves.Publica == "" || chaves.Privada == "" {
+			return ledger.ParDeChaves{}, errors.New("arquivo da chave do nó é inválido")
+		}
+		return chaves, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return ledger.ParDeChaves{}, err
+	}
+	chaves, err := ledger.GerarParDeChaves()
+	if err != nil {
+		return ledger.ParDeChaves{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(caminho), 0o755); err != nil {
+		return ledger.ParDeChaves{}, err
+	}
+	brutos, _ = json.MarshalIndent(chaves, "", "  ")
+	if err := os.WriteFile(caminho, brutos, 0o600); err != nil {
+		return ledger.ParDeChaves{}, err
+	}
+	return chaves, nil
+}
+
+func (l *LedgerDistribuido) Iniciar(ctx context.Context) {
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			l.sincronizar()
+			l.garantirIdentidadeNo()
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+func (l *LedgerDistribuido) garantirIdentidadeNo() {
+	if _, existe := l.store.Identidade(l.noID); existe {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, existe := l.store.Identidade(l.noID); existe {
+		return
+	}
+	cmd, err := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarIdentidade, l.noID, l.store.Nonce(l.noID)+1,
+		ledger.DadosRegistrarIdentidade{CarteiraID: l.noID, ChavePublica: l.chaves.Publica, EmpresaID: l.empresa, Perfil: "no"}, l.chaves)
+	if err == nil {
+		_, err = l.submeterSemTrava(cmd)
+	}
+	if err != nil {
+		registrarTecnico("LEDGER_REGISTRO_NO_PENDENTE empresa=%s erro=%q", l.empresa, err.Error())
+	}
+}
+
+func (l *LedgerDistribuido) NovoComandoNo(tipo ledger.TipoOperacao, dados any) (ledger.Comando, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return ledger.NovoComandoAssinado(tipo, l.noID, l.store.Nonce(l.noID)+1, dados, l.chaves)
+}
+
+func (l *LedgerDistribuido) Submeter(comando ledger.Comando) (ledger.Registro, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.submeterSemTrava(comando)
+}
+
+func (l *LedgerDistribuido) submeterSemTrava(comando ledger.Comando) (ledger.Registro, error) {
+	total := len(l.pares) + 1
+	quorum := total/2 + 1
+	type resultado struct {
+		empresa string
+		erro    error
+	}
+	preparacoes := make(chan resultado, total)
+	go func() {
+		preparacoes <- resultado{empresa: l.empresa, erro: l.store.Preparar(comando, duracaoPreparacaoLedger)}
+	}()
+	for _, par := range l.pares {
+		par := par
+		go func() { preparacoes <- resultado{empresa: par.ID, erro: l.prepararRemoto(par, comando)} }()
+	}
+	preparadas := make(map[string]bool)
+	for i := 0; i < total; i++ {
+		r := <-preparacoes
+		if r.erro == nil {
+			preparadas[r.empresa] = true
+		}
+	}
+	if len(preparadas) < quorum {
+		l.abortarPreparadas(comando.ID, preparadas)
+		return ledger.Registro{}, fmt.Errorf("quórum não alcançado na preparação: %d/%d", len(preparadas), quorum)
+	}
+
+	type confirmacao struct {
+		registro ledger.Registro
+		erro     error
+	}
+	confirmacoes := make(chan confirmacao, len(preparadas))
+	for empresa := range preparadas {
+		empresa := empresa
+		go func() {
+			if empresa == l.empresa {
+				r, err := l.store.Confirmar(comando.ID)
+				confirmacoes <- confirmacao{r, err}
+				return
+			}
+			par, ok := l.parPorID(empresa)
+			if !ok {
+				confirmacoes <- confirmacao{erro: errors.New("par não encontrado")}
+				return
+			}
+			r, err := l.confirmarRemoto(par, comando.ID)
+			confirmacoes <- confirmacao{r, err}
+		}()
+	}
+	confirmadas := 0
+	var registro ledger.Registro
+	for range preparadas {
+		r := <-confirmacoes
+		if r.erro == nil {
+			confirmadas++
+			if registro.Hash == "" {
+				registro = r.registro
+			}
+		}
+	}
+	if confirmadas < quorum {
+		return ledger.Registro{}, fmt.Errorf("quórum não alcançado na confirmação: %d/%d; recuperação automática continuará", confirmadas, quorum)
+	}
+	registrar("LEDGER_CONFIRMADO comando=%s tipo=%s autor=%s quorum=%d/%d", comando.ID, comando.Tipo, comando.Autor, confirmadas, total)
+	return registro, nil
+}
+
+func (l *LedgerDistribuido) prepararRemoto(par EmpresaRemota, comando ledger.Comando) error {
+	var resposta respostaLedger
+	return l.chamar(par, "/api/v1/ledger/prepare", comando, comando.ID, &resposta)
+}
+
+func (l *LedgerDistribuido) confirmarRemoto(par EmpresaRemota, id string) (ledger.Registro, error) {
+	var resposta respostaLedger
+	err := l.chamar(par, "/api/v1/ledger/commit", identificarComandoLedger{ID: id}, id, &resposta)
+	return resposta.Registro, err
+}
+
+func (l *LedgerDistribuido) abortarPreparadas(id string, empresas map[string]bool) {
+	for empresa := range empresas {
+		if empresa == l.empresa {
+			_ = l.store.Abortar(id)
+			continue
+		}
+		if par, ok := l.parPorID(empresa); ok {
+			go func() {
+				var r respostaLedger
+				_ = l.chamar(par, "/api/v1/ledger/abort", identificarComandoLedger{ID: id}, id, &r)
+			}()
+		}
+	}
+}
+
+func (l *LedgerDistribuido) parPorID(id string) (EmpresaRemota, bool) {
+	for _, p := range l.pares {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return EmpresaRemota{}, false
+}
+
+func (l *LedgerDistribuido) chamar(par EmpresaRemota, caminho string, corpo any, idempotencia string, destino any) error {
+	brutos, err := json.Marshal(corpo)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), l.cliente.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, par.URLBase+caminho, bytes.NewReader(brutos))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", idempotencia)
+	resp, err := l.cliente.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		limitado, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("%s respondeu %d: %s", par.ID, resp.StatusCode, string(limitado))
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, limiteRespostaREST)).Decode(destino)
+}
+
+func (l *LedgerDistribuido) sincronizar() {
+	for _, par := range l.pares {
+		ctx, cancel := context.WithTimeout(context.Background(), l.cliente.Timeout)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, par.URLBase+"/api/v1/ledger/records", nil)
+		if err != nil {
+			cancel()
+			continue
+		}
+		resp, err := l.cliente.Do(req)
+		if err != nil {
+			cancel()
+			continue
+		}
+		var registros []ledger.Registro
+		if resp.StatusCode == http.StatusOK {
+			_ = json.NewDecoder(io.LimitReader(resp.Body, 8*limiteRespostaREST)).Decode(&registros)
+		}
+		resp.Body.Close()
+		cancel()
+		for _, r := range registros {
+			if err := l.store.Importar(r); err != nil && !stringsContem(err.Error(), "encadeamento inválido") {
+				registrarTecnico("LEDGER_SINCRONIA_FALHOU par=%s registro=%s erro=%q", par.ID, r.Comando.ID, err.Error())
+			}
+		}
+	}
+}
+
+func stringsContem(texto, trecho string) bool {
+	return len(texto) >= len(trecho) && bytes.Contains([]byte(texto), []byte(trecho))
+}
+
+func (l *LedgerDistribuido) Store() *ledger.Store         { return l.store }
+func (l *LedgerDistribuido) NoID() string                 { return l.noID }
+func (l *LedgerDistribuido) ChavesNo() ledger.ParDeChaves { return l.chaves }
+
+func (l *LedgerDistribuido) Resumo() resumoLedger {
+	registros := l.store.Registros()
+	resultado := resumoLedger{EmpresaID: l.empresa, Registros: len(registros), Auditoria: "válida", Saldos: map[string]ledger.Saldo{}, Escrows: map[string]ledger.Escrow{}, Viagens: l.store.Viagens()}
+	if err := l.store.Auditar(); err != nil {
+		resultado.Auditoria = err.Error()
+	}
+	carteiras := map[string]bool{}
+	escrows := map[string]bool{}
+	for _, r := range registros {
+		recursos, _ := recursosPublicos(r.Comando)
+		for _, c := range recursos.carteiras {
+			carteiras[c] = true
+		}
+		for _, e := range recursos.escrows {
+			escrows[e] = true
+		}
+	}
+	for c := range carteiras {
+		resultado.Saldos[c] = l.store.Saldo(c)
+	}
+	for e := range escrows {
+		if v, ok := l.store.Escrow(e); ok {
+			resultado.Escrows[e] = v
+		}
+	}
+	return resultado
+}
+
+type recursosResumo struct{ carteiras, escrows []string }
+
+func recursosPublicos(c ledger.Comando) (recursosResumo, error) {
+	var r recursosResumo
+	switch c.Tipo {
+	case ledger.OperacaoRegistrarIdentidade:
+		d, e := ledger.DecodificarDados[ledger.DadosRegistrarIdentidade](c)
+		r.carteiras = []string{d.CarteiraID}
+		return r, e
+	case ledger.OperacaoEmitirCreditos:
+		d, e := ledger.DecodificarDados[ledger.DadosEmitirCreditos](c)
+		r.carteiras = []string{d.CarteiraID}
+		return r, e
+	case ledger.OperacaoBloquearEscrow:
+		d, e := ledger.DecodificarDados[ledger.DadosBloquearEscrow](c)
+		r.carteiras = append(r.carteiras, d.PassageiroID)
+		for _, b := range d.Beneficiarios {
+			r.carteiras = append(r.carteiras, b.CarteiraID)
+		}
+		r.escrows = []string{d.EscrowID}
+		return r, e
+	case ledger.OperacaoLiquidarEscrow:
+		d, e := ledger.DecodificarDados[ledger.DadosLiquidarEscrow](c)
+		r.escrows = []string{d.EscrowID}
+		return r, e
+	case ledger.OperacaoCancelarEscrow:
+		d, e := ledger.DecodificarDados[ledger.DadosCancelarEscrow](c)
+		for _, retencao := range d.Retencoes {
+			r.carteiras = append(r.carteiras, retencao.CarteiraID)
+		}
+		r.escrows = []string{d.EscrowID}
+		return r, e
+	}
+	return r, nil
+}
+
+func ordenarRegistros(registros []ledger.Registro) {
+	sort.SliceStable(registros, func(i, j int) bool { return registros[i].ConfirmadoEm.Before(registros[j].ConfirmadoEm) })
+}

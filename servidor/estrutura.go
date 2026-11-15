@@ -7,11 +7,15 @@ import (
 	"vaijunto/comum"
 )
 
+// Cada contêiner possui seu próprio objeto Estado, seu próprio mutex e seus próprios arquivos.
+// Não existe memória ou armazenamento compartilhado.
 type usuario struct {
-	Nome      string
-	Login     string
-	SenhaHash [32]byte
-	Perfil    string
+	Nome         string
+	Login        string
+	SenhaHash    string
+	Perfil       string
+	ChavePublica string
+	CarteiraID   string
 }
 
 type itinerarioPendente struct {
@@ -29,7 +33,7 @@ type transacaoParticipante struct {
 	ExpiraEm      time.Time                   `json:"expira_em"`
 }
 
-const (
+const ( // FUNDAMENTOS API REST
 	statusCoordenacaoCommit    = "decisao_commit"
 	statusCoordenacaoAbort     = "decisao_abort"
 	statusCoordenacaoConcluida = "concluida"
@@ -84,6 +88,7 @@ type Estado struct {
 	timeoutREST            time.Duration         // tempo limite para requisições REST aos pares
 	recuperacaoIniciada    bool                  // indica se a recuperação do coordenador já foi iniciada
 	ganchoAposCommit       func(int) error       // gancho chamado após commit de reserva, útil para testes
+	ledger                 *LedgerDistribuido    // réplica local e coordenação por quórum do ledger do consórcio
 
 	proximaCarona     int // unir? ver dps
 	proximoItinerario int

@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"vaijunto/comum"
+	"vaijunto/ledger"
 )
 
 type participanteReserva struct {
@@ -17,6 +18,7 @@ type participanteReserva struct {
 }
 
 func (e *Estado) itinerarioExigeTransacaoDistribuida(token, itinerarioID string) (bool, error) {
+	// Verifica se o itinerário envolve trechos de empresas remotas, o que exige uma transação distribuída.
 	e.mutex.Lock()
 	defer e.mutex.Unlock()
 	u, err := e.usuarioDaSessaoSemLock(token)
@@ -38,7 +40,7 @@ func (e *Estado) itinerarioExigeTransacaoDistribuida(token, itinerarioID string)
 // confirmarReservaDistribuida coordena um 2PC sem coordenador fixo: o servidor
 // da conta do passageiro coordena somente esta transação. Os participantes são
 // preparados em ordem de ID para impedir espera circular entre duas reservas.
-func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string) (comum.Reserva, error) {
+func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string, comandoEscrow ledger.Comando) (comum.Reserva, error) {
 	e.mutex.Lock()
 	u, err := e.usuarioDaSessaoSemLock(token)
 	if err != nil {
@@ -61,6 +63,12 @@ func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string) (comum.
 	pendente.EmProcessamento = true
 	itinerario := pendente.Itinerario
 	passageiroLogin, passageiroNome := u.Login, u.Nome
+	escrowID, erroEscrow := e.validarComandoEscrowSemLock(u, itinerario, comandoEscrow)
+	if erroEscrow != nil {
+		pendente.EmProcessamento = false
+		e.mutex.Unlock()
+		return comum.Reserva{}, erroEscrow
+	}
 	pares := append([]EmpresaRemota(nil), e.pares...)
 	cliente := e.clienteREST
 	e.mutex.Unlock()
@@ -101,12 +109,24 @@ func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string) (comum.
 		}
 		preparados = append(preparados, participante)
 	}
+	if e.ledger != nil {
+		if _, err = e.ledger.Submeter(comandoEscrow); err != nil {
+			e.abortarParticipantes(transacaoID, preparados, cliente)
+			liberarProcessamento()
+			return comum.Reserva{}, fmt.Errorf("créditos não puderam ser bloqueados: %w", err)
+		}
+	}
 
 	registro, err := e.registrarDecisaoCommit(
-		transacaoID, itinerarioID, passageiroLogin, passageiroNome, itinerario, preparados,
+		transacaoID, itinerarioID, passageiroLogin, passageiroNome, escrowID, itinerario, preparados,
 	)
 	if err != nil {
 		e.abortarParticipantes(transacaoID, preparados, cliente)
+		if e.ledger != nil {
+			if esc, ok := e.ledger.store.Escrow(escrowID); ok {
+				_ = e.cancelarEscrowPeloNo(escrowID, esc.ValorTotal, nil, "falha antes da decisão da reserva")
+			}
+		}
 		liberarProcessamento()
 		return comum.Reserva{}, err
 	}
@@ -118,6 +138,11 @@ func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string) (comum.
 		return comum.Reserva{}, err
 	}
 	if errors.Is(err, errParticipanteAbortado) {
+		if e.ledger != nil {
+			if esc, ok := e.ledger.store.Escrow(escrowID); ok && esc.Status == ledger.EscrowBloqueado {
+				_ = e.cancelarEscrowPeloNo(escrowID, esc.ValorTotal, nil, "participante perdeu a preparação")
+			}
+		}
 		if erroDecisao := e.decidirAbortarCoordenacao(transacaoID, err.Error()); erroDecisao != nil {
 			return comum.Reserva{}, erroDecisao
 		}
@@ -147,7 +172,9 @@ func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string) (comum.
 	return reserva, nil
 }
 
+// deadlock empresa-a → empresa-b → empresa-c
 func (e *Estado) montarParticipantes(itinerario comum.Itinerario, pares []EmpresaRemota) ([]participanteReserva, error) {
+	// Monta a lista de participantes da transação distribuída, agrupando os trechos por empresa.
 	porEmpresa := make(map[string][]comum.TrechoTransacaoREST)
 	for _, trecho := range itinerario.Trechos {
 		empresaID := trecho.EmpresaID
@@ -232,6 +259,9 @@ func (e *Estado) cancelarReservaDistribuida(token, reservaID string) error {
 	pares := append([]EmpresaRemota(nil), e.pares...)
 	cliente := e.clienteREST
 	e.mutex.Unlock()
+	if err := e.aplicarRegraCancelamento(reserva); err != nil {
+		return fmt.Errorf("cancelamento financeiro recusado: %w", err)
+	}
 
 	participantes, err := e.montarParticipantes(itinerario, pares)
 	if err != nil {

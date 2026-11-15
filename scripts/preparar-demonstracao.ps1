@@ -1,5 +1,5 @@
 param(
-    [string]$Data = "2026-11-05",
+    [string]$Data = "2026-12-05",
     [switch]$SemBuild
 )
 

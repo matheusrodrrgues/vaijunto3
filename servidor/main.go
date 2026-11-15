@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -30,6 +31,11 @@ func main() { // Função principal do servidor
 		log.Fatal("Não foi possível carregar os dados: ", err)
 	}
 	estado.ConfigurarBuscaDistribuida(configuracao.Pares, configuracao.TimeoutREST) // Configura a busca distribuída com os pares e o tempo limite
+	ledgerDistribuido, err := NovoLedgerDistribuido(configuracao)
+	if err != nil {
+		log.Fatal("Não foi possível validar ou abrir a réplica do ledger: ", err)
+	}
+	estado.ledger = ledgerDistribuido
 
 	listenerTCP, err := net.Listen("tcp", configuracao.EnderecoTCP) // Inicia o listener TCP para aceitar conexões de clientes
 	if err != nil {
@@ -43,6 +49,7 @@ func main() { // Função principal do servidor
 	}
 	defer listenerREST.Close()
 	servidorHTTP := novoServidorHTTP(configuracao, estado) // Cria o servidor HTTP para a API REST
+	ledgerDistribuido.Iniciar(context.Background())
 
 	_, portaTCP, _ := net.SplitHostPort(listenerTCP.Addr().String())   // Obtém a porta TCP
 	_, portaREST, _ := net.SplitHostPort(listenerREST.Addr().String()) // Obtém a porta REST
@@ -58,6 +65,7 @@ func main() { // Função principal do servidor
 	fmt.Println("Pares REST:", len(configuracao.Pares))
 	fmt.Println("Usuários :", configuracao.ArquivoUsuarios)
 	fmt.Println("Estado   :", configuracao.ArquivoEstado)
+	fmt.Println("Ledger   :", configuracao.ArquivoLedger)
 	fmt.Println("Logs     :", configuracao.ArquivoLog)
 	fmt.Println("------------------------------------")
 	fmt.Println("Aguardando conexões...")

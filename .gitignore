@@ -8,6 +8,9 @@ logs/**/*.log
 dados/*/*.json
 relatorios/*.json
 relatorios/*.csv
+identidades/
+dados/**/*.bak
+dados/**/*.tmp
 
 # Configurações locais
 .env

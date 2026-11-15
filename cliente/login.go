@@ -32,6 +32,19 @@ func entrarComUsuario(conexao *comum.ConexaoTCP, usuario, senha string) bool {
 	// login bem-sucedido, guarda o token e o nome do usuário logado na conexão
 	conexao.Token = dados.Token
 	conexao.NomeLogado = dados.Nome
+	conexao.UsuarioLogado = dados.Usuario
+	conexao.CarteiraID = dados.CarteiraID
+	conexao.ChavePublica = dados.ChavePublica
+	conexao.NonceLedger = dados.NonceLedger
+	if dados.CarteiraID != "" {
+		identidade, erroIdentidade := comum.CarregarIdentidadeCliente(usuario, comum.PerfilPassageiro)
+		if erroIdentidade != nil || identidade.CarteiraID != dados.CarteiraID || identidade.Chaves.Publica != dados.ChavePublica {
+			fmt.Println("A chave privada desta conta não está disponível neste computador.")
+			conexao.Token = ""
+			return false
+		}
+		conexao.Identidade = &identidade
+	}
 	fmt.Println("Bem-vindo,", dados.Nome)
 	return true
 }
@@ -47,10 +60,19 @@ func fazerCadastro(conexao *comum.ConexaoTCP) {
 		return
 	}
 
+	identidade, comando, err := comum.NovaIdentidadeCliente(usuario, comum.PerfilPassageiro)
+	if err != nil {
+		fmt.Println("Não foi possível criar a identidade criptográfica:", err)
+		return
+	}
 	resposta, err := conexao.Enviar(comum.AcaoCadastro, comum.CadastroDados{
-		Nome: nome, Usuario: usuario, Senha: senha, Perfil: comum.PerfilPassageiro,
+		Nome: nome, Usuario: usuario, Senha: senha, Perfil: comum.PerfilPassageiro, Identidade: comando,
 	})
 	if mostrarErro(resposta, err) {
+		if err := comum.SalvarIdentidadeCliente(identidade); err != nil {
+			fmt.Println("Conta criada, mas a chave privada não pôde ser salva:", err)
+			return
+		}
 		fmt.Println(resposta.Mensagem)
 		fmt.Println("Entrando automaticamente...")
 		entrarComUsuario(conexao, usuario, senha)
@@ -62,5 +84,10 @@ func fazerCadastro(conexao *comum.ConexaoTCP) {
 func sairDaConta(conexao *comum.ConexaoTCP) {
 	conexao.Token = ""
 	conexao.NomeLogado = ""
+	conexao.UsuarioLogado = ""
+	conexao.CarteiraID = ""
+	conexao.ChavePublica = ""
+	conexao.NonceLedger = 0
+	conexao.Identidade = nil
 	fmt.Println("Você saiu da conta.")
 }

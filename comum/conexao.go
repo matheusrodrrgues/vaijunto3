@@ -14,13 +14,18 @@ import (
 // ConexaoTCP deixa o código dos dois clientes menor e evita repetir
 // a parte de enviar e receber JSON.
 type ConexaoTCP struct {
-	conexao    net.Conn
-	encoder    *json.Encoder
-	decoder    *json.Decoder
-	mutex      sync.Mutex
-	contador   atomic.Uint64
-	Token      string
-	NomeLogado string
+	conexao       net.Conn
+	encoder       *json.Encoder
+	decoder       *json.Decoder
+	mutex         sync.Mutex
+	contador      atomic.Uint64
+	Token         string
+	NomeLogado    string
+	UsuarioLogado string
+	CarteiraID    string
+	ChavePublica  string
+	NonceLedger   uint64
+	Identidade    *IdentidadeCliente
 }
 
 // abre a conexão tcp com o servidor e retorna a conexão pronta para enviar pedidos.

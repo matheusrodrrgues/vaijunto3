@@ -37,6 +37,10 @@ func (e *Estado) InvalidarReservaDistribuida(dados comum.InvalidarReservaREST) (
 		e.mutex.Unlock()
 		return comum.RespostaTransacaoREST{}, errors.New("a coordenação ainda está em processamento")
 	}
+	if err := e.devolverEscrowIntegral(&registro.Reserva, "carona distribuída cancelada pelo motorista"); err != nil {
+		e.mutex.Unlock()
+		return comum.RespostaTransacaoREST{}, fmt.Errorf("devolução financeira recusada: %w", err)
+	}
 
 	statusAnterior := registro.Status
 	statusReservaAnterior := registro.Reserva.Status

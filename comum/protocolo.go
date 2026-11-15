@@ -1,8 +1,13 @@
 package comum
 
 //Define as ações TCP, como login, publicar_carona, buscar_itinerarios e confirmar_reserva. Também define o formato de Pedido, Resposta e os dados de cada operação.
-import "encoding/json"
+import (
+	"encoding/json"
+	"vaijunto/ledger"
+)
 
+// “Esse arquivo define o padrão de comunicação TCP entre cliente e servidor. O cliente envia um Pedido informando a ação e os dados;
+// o servidor processa e devolve uma Resposta com o resultado ou erro. Ele centraliza operações como login, caronas, buscas e reservas.”
 const (
 	AcaoLogin                = "login"
 	AcaoCadastro             = "cadastro"
@@ -14,11 +19,17 @@ const (
 	AcaoConfirmarReserva     = "confirmar_reserva"
 	AcaoListarReservas       = "listar_reservas"
 	AcaoCancelarReserva      = "cancelar_reserva"
+	AcaoConsultarCarteira    = "consultar_carteira"
+	AcaoListarEmbarques      = "listar_embarques"
+	AcaoIniciarCorrida       = "iniciar_corrida"
+	AcaoRegistrarAvaliacao   = "registrar_avaliacao"
+	AcaoConsultarReputacao   = "consultar_reputacao"
 	PerfilMotorista          = "motorista"
 	PerfilPassageiro         = "passageiro"
 	StatusReservaConfirmada  = "confirmada"
 	StatusReservaCancelada   = "cancelada pelo passageiro"
 	StatusCanceladaMotorista = "cancelada pelo motorista"
+	StatusReservaConcluida   = "concluida"
 )
 
 // Pedido e Resposta mantêm a mesma estrutura em todas as mensagens TCP.
@@ -44,16 +55,21 @@ type LoginDados struct {
 }
 
 type CadastroDados struct {
-	Nome    string `json:"nome"`
-	Usuario string `json:"usuario"`
-	Senha   string `json:"senha"`
-	Perfil  string `json:"perfil"`
+	Nome       string         `json:"nome"`
+	Usuario    string         `json:"usuario"`
+	Senha      string         `json:"senha"`
+	Perfil     string         `json:"perfil"`
+	Identidade ledger.Comando `json:"identidade_ledger"`
 }
 
 type LoginResposta struct {
-	Token  string `json:"token"`
-	Nome   string `json:"nome"`
-	Perfil string `json:"perfil"`
+	Token        string `json:"token"`
+	Nome         string `json:"nome"`
+	Perfil       string `json:"perfil"`
+	Usuario      string `json:"usuario"`
+	CarteiraID   string `json:"carteira_id"`
+	ChavePublica string `json:"chave_publica"`
+	NonceLedger  uint64 `json:"nonce_ledger"`
 }
 
 type PublicarCaronaDados struct {
@@ -73,4 +89,35 @@ type BuscarItinerariosDados struct {
 
 type IDDados struct {
 	ID string `json:"id"`
+}
+
+type ConfirmarReservaDados struct {
+	ID     string         `json:"id"`
+	Escrow ledger.Comando `json:"escrow"`
+}
+
+type AvaliacaoDados struct {
+	ReservaID string         `json:"reserva_id"`
+	Evento    ledger.Comando `json:"evento"`
+}
+
+type IniciarCorridaDados struct {
+	CaronaID string         `json:"carona_id"`
+	Evento   ledger.Comando `json:"evento"`
+}
+
+type IniciarCorridaResposta struct {
+	ViagemID         string `json:"viagem_id"`
+	Presentes        int    `json:"presentes"`
+	PagamentosFeitos int    `json:"pagamentos_feitos"`
+}
+
+type CarteiraResposta struct {
+	CarteiraID string `json:"carteira_id"`
+	Disponivel int64  `json:"disponivel"`
+	Bloqueado  int64  `json:"bloqueado"`
+}
+
+type ReputacaoConsulta struct {
+	UsuarioID string `json:"usuario_id"`
 }

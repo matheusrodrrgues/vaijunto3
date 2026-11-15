@@ -182,10 +182,17 @@ func escreverJSONSeguro(caminho string, conteudo []byte) error {
 		return err
 	}
 
-	// Esta implementação remove o anterior antes de renomear.
-	// Se houver uma interrupção aqui, o arquivo de estado pode ficar ausente.
-	if err := os.Remove(caminho); err != nil && !errors.Is(err, os.ErrNotExist) {
+	backup := caminho + ".bak"
+	_ = os.Remove(backup)
+	if _, err := os.Stat(caminho); err == nil {
+		if err := os.Rename(caminho, backup); err != nil {
+			return err
+		}
+	}
+	if err := os.Rename(nomeTemporario, caminho); err != nil {
+		_ = os.Rename(backup, caminho)
 		return err
 	}
-	return os.Rename(nomeTemporario, caminho)
+	_ = os.Remove(backup)
+	return nil
 }
