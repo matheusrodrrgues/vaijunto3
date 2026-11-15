@@ -20,6 +20,7 @@ const (
 	AcaoListarReservas       = "listar_reservas"
 	AcaoCancelarReserva      = "cancelar_reserva"
 	AcaoConsultarCarteira    = "consultar_carteira"
+	AcaoRecarregarCarteira   = "recarregar_carteira"
 	AcaoListarEmbarques      = "listar_embarques"
 	AcaoIniciarCorrida       = "iniciar_corrida"
 	AcaoRegistrarAvaliacao   = "registrar_avaliacao"
@@ -116,6 +117,18 @@ type CarteiraResposta struct {
 	CarteiraID string `json:"carteira_id"`
 	Disponivel int64  `json:"disponivel"`
 	Bloqueado  int64  `json:"bloqueado"`
+}
+
+type RecargaDados struct {
+	Referencia     string `json:"referencia"`
+	ValorCentavos  int64  `json:"valor_centavos"`
+	MetodoSimulado string `json:"metodo_simulado"`
+}
+
+type RecargaResposta struct {
+	Referencia string           `json:"referencia"`
+	Status     string           `json:"status"`
+	Carteira   CarteiraResposta `json:"carteira"`
 }
 
 type ReputacaoConsulta struct {

@@ -24,22 +24,25 @@ Abra quatro terminais: passageiro, motorista, logs e auditoria. Crie contas nova
 ### Segundo integrante — blockchain/ledger e segurança
 
 1. Cadastrar um passageiro e mostrar a carteira criada.
-2. Consultar o saldo inicial de 100.000 centavos.
-3. Confirmar a reserva e mostrar o valor bloqueado em escrow.
-4. Explicar assinatura, nonce, hashes e quórum 2/3.
-5. No terminal do motorista, iniciar a corrida e marcar o passageiro presente.
-6. Mostrar o pagamento liberado e registrar uma avaliação pelo passageiro.
-6. Abrir `/api/v1/ledger/audit` e a reputação pública.
+2. Mostrar que a carteira nova começa zerada.
+3. Usar “Recarregar conta”, digitar um valor e confirmar o cartão fictício.
+4. Mostrar a emissão no ledger e o novo saldo.
+5. Confirmar a reserva e mostrar o valor bloqueado em escrow.
+6. Explicar assinatura, nonce, hashes e quórum 2/3.
+7. No terminal do motorista, iniciar a corrida e marcar o passageiro presente.
+8. Mostrar o pagamento liberado e registrar uma avaliação pelo passageiro.
+9. Abrir `/api/v1/ledger/audit` e a reputação pública.
 
 ## Demonstração principal
 
 1. Motorista publica ou o preparador cria os três trechos.
 2. Passageiro busca uma rota com conexão.
-3. Passageiro confirma; destacar que o pagamento é assinado no cliente.
-4. Consultar carteira: disponível diminuiu e bloqueado aumentou.
-5. O motorista inicia a corrida e confirma quem embarcou.
-6. Consultar carteira e mostrar que o pagamento foi liberado.
-7. O passageiro avalia o motorista e consulta a reputação pública.
+3. Passageiro recarrega a carteira usando o cartão fictício.
+4. Passageiro confirma a reserva; destacar que o pagamento é assinado no cliente.
+5. Consultar carteira: disponível diminuiu e bloqueado aumentou.
+6. O motorista inicia a corrida e confirma quem embarcou.
+7. Consultar carteira e mostrar que o pagamento foi liberado.
+8. O passageiro avalia o motorista e consulta a reputação pública.
 
 Comandos úteis:
 
@@ -71,6 +74,10 @@ Assentos pertencem à empresa que publica a carona; créditos e reputação prec
 
 **Como evitam gasto duplo?**  
 Assinatura, nonce sequencial, validação de saldo e bloqueio dos recursos durante o prepare. Duas réplicas precisam validar a mesma transição.
+
+**Como o passageiro consegue tokens?**
+
+Pelo menu “Recarregar conta”. O pagamento é simulado com um cartão fictício; após a aprovação, a empresa assina uma emissão com referência única e o ledger exige quórum 2/3.
 
 **O que ocorre se uma empresa cair?**  
 Com duas disponíveis, o ledger continua. Buscas podem ser parciais. A réplica atrasada sincroniza ao voltar.

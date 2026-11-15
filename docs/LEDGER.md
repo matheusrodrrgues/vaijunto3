@@ -59,7 +59,7 @@ Os recursos incluem carteiras, identidades, escrows e itinerários. Uma operaç�
 | Operação | Assinante autorizado | Efeito |
 |---|---|---|
 | `registrar_identidade` | a própria identidade | fixa chave, perfil e empresa |
-| `emitir_creditos` | nó autorizado | aumenta saldo disponível |
+| `emitir_creditos` | nó autorizado | credita uma recarga simulada aprovada |
 | `bloquear_escrow` | passageiro | move créditos de disponível para bloqueado |
 | `liquidar_escrow` | nó autorizado | paga todos os beneficiários atomicamente |
 | `cancelar_escrow` | nó autorizado | devolve e/ou retém valores |
@@ -71,6 +71,8 @@ Nós autorizados usam identidades `node:<empresa>`, cujas chaves ficam em `ledge
 ## Regras financeiras
 
 - O total dos beneficiários precisa ser positivo e caber no saldo disponível.
+- Uma carteira nova começa com saldo zero.
+- Cada recarga possui referência única; repeti-la não duplica tokens.
 - Um escrow só pode ser bloqueado uma vez.
 - Escrow liquidado ou cancelado não pode mudar novamente.
 - Liquidação credita todos os beneficiários no mesmo comando.
@@ -84,6 +86,10 @@ Nós autorizados usam identidades `node:<empresa>`, cujas chaves ficam em `ledge
 ## Registro de viagem
 
 O motorista seleciona sua carona e confere individualmente os passageiros elegíveis. A lista vem dos escrows replicados, portanto funciona também quando a reserva foi coordenada por outra empresa. O comando `registrar_viagem` contém empresa, carona, motorista e as carteiras presentes.
+
+## Recarga da carteira
+
+O pagamento com cartão é deliberadamente simulado para a apresentação acadêmica. O cliente não coleta número, validade ou código de segurança reais. Depois da confirmação, um nó autorizado emite os tokens com `emitir_creditos`; as demais réplicas validam assinatura, carteira, valor, nonce e referência antes de formar o quórum.
 
 O ledger valida que cada passageiro possui escrow bloqueado e que o motorista é beneficiário daquele trecho. A carona só pode ser iniciada uma vez. Quando todos os trechos de um escrow possuem presença, o nó libera o pagamento de forma atômica.
 

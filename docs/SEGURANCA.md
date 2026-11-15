@@ -7,6 +7,7 @@
 | Comando forjado | assinatura Ed25519 |
 | Troca de chave | identidade fixa no primeiro registro |
 | Repetição de comando | nonce crescente e ID idempotente |
+| Recarga duplicada | referência única registrada no ledger |
 | Gasto duplo | saldo validado e recursos bloqueados no prepare |
 | Mudança de preço ou beneficiário | escrow comparado ao itinerário do servidor |
 | Histórico adulterado | hash encadeado e reprodução integral na abertura |
@@ -18,6 +19,8 @@
 | Réplica indisponível | quórum 2/3 e sincronização posterior |
 
 As chaves privadas dos clientes ficam somente em `identidades/`. O diretório está no `.gitignore`. As chaves dos nós ficam no diretório de dados de cada empresa e devem ser protegidas como segredo.
+
+A recarga usa apenas um cartão fictício exibido pelo programa. Nenhum número de cartão real é solicitado, transmitido ou persistido.
 
 ## Fronteiras de confiança
 

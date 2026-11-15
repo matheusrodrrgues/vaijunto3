@@ -68,7 +68,7 @@ func TestLedgerDistribuidoMantemQuorumComUmNoForaERecuperaReplica(t *testing.T) 
 	if _, err := ledgers["empresa-b"].Submeter(cmdMot); err != nil {
 		t.Fatal(err)
 	}
-	emissao, err := ledgers["empresa-a"].NovoComandoNo(ledger.OperacaoEmitirCreditos, ledger.DadosEmitirCreditos{CarteiraID: passID, Valor: 10000, Motivo: "teste"})
+	emissao, err := ledgers["empresa-a"].NovoComandoNo(ledger.OperacaoEmitirCreditos, ledger.DadosEmitirCreditos{CarteiraID: passID, Valor: 10000, Motivo: "teste", Referencia: "rec-quorum"})
 	if err != nil {
 		t.Fatal(err)
 	}

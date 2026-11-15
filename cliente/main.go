@@ -45,8 +45,10 @@ func main() {
 		case "5":
 			consultarCarteira(conexao)
 		case "6":
-			avaliarMotorista(conexao)
+			recarregarCarteira(conexao)
 		case "7":
+			avaliarMotorista(conexao)
+		case "8":
 			consultarReputacao(conexao)
 		case "0":
 			fmt.Println("Cliente passageiro encerrado.")

@@ -28,6 +28,7 @@ type Store struct {
 	caminho     string
 	identidades map[string]Identidade
 	saldos      map[string]Saldo
+	emissoes    map[string]DadosEmitirCreditos
 	escrows     map[string]Escrow
 	viagens     map[string]EventoViagem
 	reputacao   []EventoReputacao
@@ -75,7 +76,7 @@ func novoStore(caminho string, emissores map[string]string) *Store {
 	for k, v := range emissores {
 		copiaEmissores[k] = v
 	}
-	return &Store{caminho: caminho, identidades: map[string]Identidade{}, saldos: map[string]Saldo{}, escrows: map[string]Escrow{}, viagens: map[string]EventoViagem{}, registros: map[string]Registro{}, nonces: map[string]uint64{}, cabecas: map[string]string{}, pendentes: map[string]pendencia{}, bloqueios: map[string]string{}, emissores: copiaEmissores}
+	return &Store{caminho: caminho, identidades: map[string]Identidade{}, saldos: map[string]Saldo{}, emissoes: map[string]DadosEmitirCreditos{}, escrows: map[string]Escrow{}, viagens: map[string]EventoViagem{}, registros: map[string]Registro{}, nonces: map[string]uint64{}, cabecas: map[string]string{}, pendentes: map[string]pendencia{}, bloqueios: map[string]string{}, emissores: copiaEmissores}
 }
 
 func (s *Store) Preparar(c Comando, duracao time.Duration) error {
@@ -255,6 +256,12 @@ func (s *Store) validarComandoSemLock(c Comando) error {
 		if d.Valor <= 0 {
 			return errors.New("valor de emissão deve ser positivo")
 		}
+		if strings.TrimSpace(d.Referencia) == "" {
+			return errors.New("referência da emissão é obrigatória")
+		}
+		if _, existe := s.emissoes[d.Referencia]; existe {
+			return errors.New("referência de emissão já utilizada")
+		}
 		if _, ok := s.identidades[d.CarteiraID]; !ok {
 			return errors.New("carteira de destino não registrada")
 		}
@@ -412,6 +419,7 @@ func (s *Store) recursosDoComandoSemLock(c Comando) ([]string, error) {
 			return nil, e
 		}
 		add("carteira:" + d.CarteiraID)
+		add("emissao:" + d.Referencia)
 	case OperacaoBloquearEscrow:
 		d, e := DecodificarDados[DadosBloquearEscrow](c)
 		if e != nil {
@@ -487,6 +495,7 @@ func (s *Store) executarSemLock(c Comando) error {
 		saldo := s.saldos[d.CarteiraID]
 		saldo.Disponivel += d.Valor
 		s.saldos[d.CarteiraID] = saldo
+		s.emissoes[d.Referencia] = d
 	case OperacaoBloquearEscrow:
 		d, _ := DecodificarDados[DadosBloquearEscrow](c)
 		total := int64(0)
@@ -652,6 +661,12 @@ func (s *Store) Saldo(carteira string) Saldo {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.saldos[carteira]
+}
+func (s *Store) Emissao(referencia string) (DadosEmitirCreditos, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	dados, ok := s.emissoes[referencia]
+	return dados, ok
 }
 func (s *Store) Escrow(id string) (Escrow, bool) {
 	s.mu.RLock()

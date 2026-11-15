@@ -142,6 +142,14 @@ func processarPedido(estado *Estado, pedido comum.Pedido) comum.Resposta {
 		carteira, err := estado.ConsultarCarteira(pedido.Token)
 		return respostaResultado(pedido.ID, "carteira consultada", carteira, err)
 
+	case comum.AcaoRecarregarCarteira:
+		var dados comum.RecargaDados
+		if err := lerPedido(pedido, &dados); err != nil {
+			return respostaErro(pedido.ID, err)
+		}
+		resultado, err := estado.RecarregarCarteira(pedido.Token, dados)
+		return respostaResultado(pedido.ID, "pagamento simulado aprovado e tokens creditados", resultado, err)
+
 	case comum.AcaoListarEmbarques:
 		var dados comum.IDDados
 		if err := lerPedido(pedido, &dados); err != nil {

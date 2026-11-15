@@ -169,6 +169,13 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 	conexao.Token = login.Token
 	conexao.CarteiraID = login.CarteiraID
 	conexao.NonceLedger = login.NonceLedger
+	referenciaRecarga := fmt.Sprintf("rec-sim-%s-%d-%d", alvo.ID, os.Getpid(), numero)
+	resposta, err = conexao.Enviar(comum.AcaoRecarregarCarteira, comum.RecargaDados{Referencia: referenciaRecarga, ValorCentavos: 1_000_000, MetodoSimulado: "cartao_simulado"})
+	if err != nil || !resposta.Sucesso {
+		resultado.Categoria, resultado.Erro = "erro_recarga", mensagemResposta(resposta, err)
+		resultado.Duracao = time.Since(inicio)
+		return resultado
+	}
 
 	resposta, err = conexao.Enviar(comum.AcaoBuscarItinerarios, comum.BuscarItinerariosDados{
 		Origem: config.origem, Destino: config.destino, Data: config.data,

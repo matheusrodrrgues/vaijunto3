@@ -86,16 +86,6 @@ func (e *Estado) Cadastrar(dados comum.CadastroDados) error {
 			e.mutex.Unlock()
 			return fmt.Errorf("não foi possível registrar a identidade no ledger: %w", err)
 		}
-		if dados.Perfil == comum.PerfilPassageiro {
-			e.ledger.garantirIdentidadeNo()
-			comando, erro := e.ledger.NovoComandoNo(ledger.OperacaoEmitirCreditos, ledger.DadosEmitirCreditos{CarteiraID: carteiraID, Valor: 100000, Motivo: "crédito inicial de demonstração"})
-			if erro != nil {
-				return fmt.Errorf("conta criada, mas a emissão inicial falhou: %w", erro)
-			}
-			if _, erro = e.ledger.Submeter(comando); erro != nil {
-				return fmt.Errorf("conta criada, mas os créditos iniciais não alcançaram quórum: %w", erro)
-			}
-		}
 	}
 	registrar("CADASTRO usuario=%s perfil=%s resultado=sucesso", login, dados.Perfil)
 	return nil

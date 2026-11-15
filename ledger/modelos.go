@@ -118,6 +118,7 @@ type DadosEmitirCreditos struct {
 	CarteiraID string `json:"carteira_id"`
 	Valor      int64  `json:"valor"`
 	Motivo     string `json:"motivo"`
+	Referencia string `json:"referencia"`
 }
 
 type DadosBloquearEscrow struct {

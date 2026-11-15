@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"vaijunto/comum"
@@ -71,11 +72,7 @@ func (e *Estado) cancelarEscrowPeloNo(escrowID string, devolucao int64, retencoe
 	if e.ledger == nil || escrowID == "" {
 		return nil
 	}
-	comando, err := e.ledger.NovoComandoNo(ledger.OperacaoCancelarEscrow, ledger.DadosCancelarEscrow{EscrowID: escrowID, Devolucao: devolucao, Retencoes: retencoes, Motivo: motivo})
-	if err != nil {
-		return err
-	}
-	_, err = e.ledger.Submeter(comando)
+	_, err := e.ledger.SubmeterDoNo(ledger.OperacaoCancelarEscrow, ledger.DadosCancelarEscrow{EscrowID: escrowID, Devolucao: devolucao, Retencoes: retencoes, Motivo: motivo})
 	return err
 }
 
@@ -83,11 +80,7 @@ func (e *Estado) liquidarEscrowPeloNo(escrowID string) error {
 	if e.ledger == nil || escrowID == "" {
 		return nil
 	}
-	comando, err := e.ledger.NovoComandoNo(ledger.OperacaoLiquidarEscrow, ledger.DadosLiquidarEscrow{EscrowID: escrowID})
-	if err != nil {
-		return err
-	}
-	_, err = e.ledger.Submeter(comando)
+	_, err := e.ledger.SubmeterDoNo(ledger.OperacaoLiquidarEscrow, ledger.DadosLiquidarEscrow{EscrowID: escrowID})
 	return err
 }
 
@@ -103,6 +96,46 @@ func (e *Estado) ConsultarCarteira(token string) (comum.CarteiraResposta, error)
 	}
 	saldo := e.ledger.store.Saldo(u.CarteiraID)
 	return comum.CarteiraResposta{CarteiraID: u.CarteiraID, Disponivel: saldo.Disponivel, Bloqueado: saldo.Bloqueado}, nil
+}
+
+func (e *Estado) RecarregarCarteira(token string, dados comum.RecargaDados) (comum.RecargaResposta, error) {
+	e.mutex.Lock()
+	u, err := e.usuarioDaSessaoSemLock(token)
+	e.mutex.Unlock()
+	if err != nil {
+		return comum.RecargaResposta{}, err
+	}
+	if u.Perfil != comum.PerfilPassageiro {
+		return comum.RecargaResposta{}, errors.New("somente passageiros podem recarregar a carteira")
+	}
+	if e.ledger == nil || u.CarteiraID == "" {
+		return comum.RecargaResposta{}, errors.New("usuário não possui carteira no ledger")
+	}
+	referencia := strings.TrimSpace(dados.Referencia)
+	if referencia == "" || len(referencia) > 100 {
+		return comum.RecargaResposta{}, errors.New("referência da recarga é inválida")
+	}
+	if dados.MetodoSimulado != "cartao_simulado" {
+		return comum.RecargaResposta{}, errors.New("método de pagamento simulado inválido")
+	}
+	if dados.ValorCentavos < 100 || dados.ValorCentavos > 1_000_000 {
+		return comum.RecargaResposta{}, errors.New("a recarga deve ficar entre R$ 1,00 e R$ 10.000,00")
+	}
+	if anterior, existe := e.ledger.store.Emissao(referencia); existe {
+		if anterior.CarteiraID != u.CarteiraID || anterior.Valor != dados.ValorCentavos {
+			return comum.RecargaResposta{}, errors.New("referência de recarga já utilizada com outros dados")
+		}
+		saldo := e.ledger.store.Saldo(u.CarteiraID)
+		return comum.RecargaResposta{Referencia: referencia, Status: "aprovada_anteriormente", Carteira: comum.CarteiraResposta{CarteiraID: u.CarteiraID, Disponivel: saldo.Disponivel, Bloqueado: saldo.Bloqueado}}, nil
+	}
+	e.ledger.garantirIdentidadeNo()
+	emissao := ledger.DadosEmitirCreditos{CarteiraID: u.CarteiraID, Valor: dados.ValorCentavos, Motivo: "recarga por cartão simulado", Referencia: referencia}
+	if _, err := e.ledger.SubmeterDoNo(ledger.OperacaoEmitirCreditos, emissao); err != nil {
+		return comum.RecargaResposta{}, fmt.Errorf("recarga não alcançou quórum: %w", err)
+	}
+	saldo := e.ledger.store.Saldo(u.CarteiraID)
+	registrar("RECARGA_SIMULADA usuario=%s carteira=%s referencia=%s valor_centavos=%d", u.Login, u.CarteiraID, referencia, dados.ValorCentavos)
+	return comum.RecargaResposta{Referencia: referencia, Status: "aprovada", Carteira: comum.CarteiraResposta{CarteiraID: u.CarteiraID, Disponivel: saldo.Disponivel, Bloqueado: saldo.Bloqueado}}, nil
 }
 
 func (e *Estado) RegistrarAvaliacao(token string, dados comum.AvaliacaoDados) error {

@@ -43,6 +43,17 @@ func TestFluxoCompletoReservaEscrowPagamentoEAvaliacao(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if saldo := ld.store.Saldo(carteiraPass); saldo.Disponivel != 0 || saldo.Bloqueado != 0 {
+		t.Fatalf("carteira nova deveria começar zerada: %+v", saldo)
+	}
+	recarga, err := estado.RecarregarCarteira(loginPass.Token, comum.RecargaDados{Referencia: "rec-fluxo", ValorCentavos: 100000, MetodoSimulado: "cartao_simulado"})
+	if err != nil || recarga.Carteira.Disponivel != 100000 {
+		t.Fatalf("recarga simulada falhou: %v %+v", err, recarga)
+	}
+	repetida, err := estado.RecarregarCarteira(loginPass.Token, comum.RecargaDados{Referencia: "rec-fluxo", ValorCentavos: 100000, MetodoSimulado: "cartao_simulado"})
+	if err != nil || repetida.Carteira.Disponivel != 100000 || repetida.Status != "aprovada_anteriormente" {
+		t.Fatalf("recarga repetida deveria ser idempotente: %v %+v", err, repetida)
+	}
 	resultado, err := estado.BuscarItinerariosDetalhado(loginPass.Token, comum.BuscarItinerariosDados{Origem: "Salvador", Destino: "Feira", Data: data})
 	if err != nil || len(resultado.Itinerarios) != 1 {
 		t.Fatalf("busca falhou: %v %+v", err, resultado)

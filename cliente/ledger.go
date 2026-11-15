@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"vaijunto/comum"
 	"vaijunto/ledger"
@@ -25,6 +26,42 @@ func consultarCarteira(conexao *comum.ConexaoTCP) {
 	fmt.Println("Carteira:", saldo.CarteiraID)
 	fmt.Println("Disponível:", terminal.FormatarDinheiro(int(saldo.Disponivel)))
 	fmt.Println("Bloqueado em reservas:", terminal.FormatarDinheiro(int(saldo.Bloqueado)))
+}
+
+func recarregarCarteira(conexao *comum.ConexaoTCP) {
+	if !estaLogado(conexao) {
+		return
+	}
+	fmt.Println("\n--- Recarregar conta (simulação acadêmica) ---")
+	valor := entrada.DinheiroCentavos("Valor da recarga: R$ ")
+	if valor < 100 || valor > 1_000_000 {
+		fmt.Println("Informe um valor entre R$ 1,00 e R$ 10.000,00.")
+		return
+	}
+	fmt.Println("Forma de pagamento: cartão de demonstração **** 4242")
+	fmt.Println("Nenhum dado real de cartão será solicitado ou armazenado.")
+	fmt.Println("Total:", terminal.FormatarDinheiro(valor))
+	if strings.ToLower(entrada.Texto("Confirmar pagamento simulado? (s/n): ")) != "s" {
+		fmt.Println("Recarga cancelada.")
+		return
+	}
+	referencia, err := ledger.NovoID("rec")
+	if err != nil {
+		fmt.Println("Não foi possível gerar a referência da recarga:", err)
+		return
+	}
+	resposta, err := conexao.Enviar(comum.AcaoRecarregarCarteira, comum.RecargaDados{Referencia: referencia, ValorCentavos: int64(valor), MetodoSimulado: "cartao_simulado"})
+	if !mostrarErro(resposta, err) {
+		return
+	}
+	resultado, err := comum.LerDados[comum.RecargaResposta](resposta)
+	if err != nil {
+		fmt.Println("Pagamento aprovado, mas a resposta de saldo é inválida:", err)
+		return
+	}
+	fmt.Println("Pagamento simulado aprovado!")
+	fmt.Println("Referência:", resultado.Referencia)
+	fmt.Println("Novo saldo disponível:", terminal.FormatarDinheiro(int(resultado.Carteira.Disponivel)))
 }
 
 func avaliarMotorista(conexao *comum.ConexaoTCP) {

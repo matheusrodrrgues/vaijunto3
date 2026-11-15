@@ -29,7 +29,7 @@ func novoCenario(t *testing.T) *cenarioTeste {
 	c := &cenarioTeste{t: t, store: s, no: no, pass: pass, mot: mot, nonces: map[string]uint64{}}
 	c.confirmar(OperacaoRegistrarIdentidade, "empresa-a:passageiro", pass, DadosRegistrarIdentidade{CarteiraID: "empresa-a:passageiro", ChavePublica: pass.Publica, EmpresaID: "empresa-a", Perfil: "passageiro"})
 	c.confirmar(OperacaoRegistrarIdentidade, "empresa-b:motorista", mot, DadosRegistrarIdentidade{CarteiraID: "empresa-b:motorista", ChavePublica: mot.Publica, EmpresaID: "empresa-b", Perfil: "motorista"})
-	c.confirmar(OperacaoEmitirCreditos, "node:empresa-a", no, DadosEmitirCreditos{CarteiraID: "empresa-a:passageiro", Valor: 10000, Motivo: "crédito de demonstração"})
+	c.confirmar(OperacaoEmitirCreditos, "node:empresa-a", no, DadosEmitirCreditos{CarteiraID: "empresa-a:passageiro", Valor: 10000, Motivo: "recarga de teste", Referencia: "rec-cenario"})
 	return c
 }
 

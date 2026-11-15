@@ -139,6 +139,18 @@ func (l *LedgerDistribuido) NovoComandoNo(tipo ledger.TipoOperacao, dados any) (
 	return ledger.NovoComandoAssinado(tipo, l.noID, l.store.Nonce(l.noID)+1, dados, l.chaves)
 }
 
+// SubmeterDoNo reserva o nonce e confirma o comando sob a mesma trava. Isso
+// evita que duas recargas simultâneas sejam assinadas com o mesmo nonce.
+func (l *LedgerDistribuido) SubmeterDoNo(tipo ledger.TipoOperacao, dados any) (ledger.Registro, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	comando, err := ledger.NovoComandoAssinado(tipo, l.noID, l.store.Nonce(l.noID)+1, dados, l.chaves)
+	if err != nil {
+		return ledger.Registro{}, err
+	}
+	return l.submeterSemTrava(comando)
+}
+
 func (l *LedgerDistribuido) Submeter(comando ledger.Comando) (ledger.Registro, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

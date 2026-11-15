@@ -78,7 +78,7 @@ A avaliação é um comando assinado. Só é aceita após uma reserva concluída
 
 | Item | Implementação no V3 |
 |---|---|
-| `add token` | emissão assinada `emitir_creditos`; passageiro recebe saldo inicial de demonstração |
+| `add token` | menu “Recarregar conta”; pagamento por cartão fictício e emissão assinada `emitir_creditos` |
 | blockchain com tokens | saldos, escrows, emissões e liquidações encadeados e replicados |
 | registros de viagens | `registrar_viagem`, assinado pelo motorista com as presenças |
 | iniciar corrida | opção no terminal do motorista, com conferência de cada passageiro |
@@ -146,7 +146,15 @@ docker compose run --rm --no-deps motorista
 docker compose run --rm --no-deps cliente
 ```
 
-Crie contas novas pelos menus para que as identidades criptográficas sejam geradas. O passageiro recebe 100.000 centavos de crédito de demonstração.
+Crie contas novas pelos menus para que as identidades criptográficas sejam geradas. A carteira começa zerada; no terminal do passageiro, use “Recarregar conta” para simular um pagamento e adquirir tokens.
+
+### Recarga simulada
+
+1. O passageiro informa um valor entre R$ 1,00 e R$ 10.000,00.
+2. A tela mostra o cartão acadêmico fictício `**** 4242`; nenhum dado real é solicitado.
+3. Após a confirmação, o servidor simula a aprovação.
+4. A empresa assina `emitir_creditos` e submete a emissão ao quórum do ledger.
+5. Uma referência única impede que a mesma recarga seja creditada duas vezes.
 
 Auditar uma réplica:
 
