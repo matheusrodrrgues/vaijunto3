@@ -62,7 +62,8 @@ func TestFluxoCompletoReservaEscrowPagamentoEAvaliacao(t *testing.T) {
 	if iti.Trechos[0].MotoristaCarteiraID != carteiraMotorista {
 		t.Fatalf("carteira do motorista não acompanhou o trecho: %+v", iti.Trechos[0])
 	}
-	cmdEscrow, _ := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, carteiraPass, 2, ledger.DadosBloquearEscrow{EscrowID: "esc-fluxo", ItinerarioID: iti.ID, PassageiroID: carteiraPass, Beneficiarios: []ledger.Beneficiario{{CarteiraID: carteiraMotorista, Valor: 3500, EmpresaID: "empresa-a", TrechoID: carona.ID + "/0"}}}, chavesPass)
+	codigo := ledger.CodigoEmbarque(chavesPass, "esc-fluxo", "empresa-a", carona.ID)
+	cmdEscrow, _ := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, carteiraPass, 2, ledger.DadosBloquearEscrow{EscrowID: "esc-fluxo", ItinerarioID: iti.ID, PassageiroID: carteiraPass, EmpresaPagadora: "empresa-a", PrimeiraSaida: &iti.Trechos[0].Saida, Beneficiarios: []ledger.Beneficiario{{CarteiraID: carteiraMotorista, Valor: 3500, EmpresaID: "empresa-a", TrechoID: carona.ID + "/0", HashEmbarque: ledger.HashCodigoEmbarque(codigo)}}}, chavesPass)
 	reserva, err := estado.ConfirmarReservaComEscrow(loginPass.Token, iti.ID, cmdEscrow)
 	if err != nil {
 		t.Fatal(err)
@@ -73,13 +74,44 @@ func TestFluxoCompletoReservaEscrowPagamentoEAvaliacao(t *testing.T) {
 	if saldo := ld.store.Saldo(carteiraPass); saldo.Disponivel != 96500 || saldo.Bloqueado != 3500 {
 		t.Fatalf("saldo após reserva incorreto: %+v", saldo)
 	}
-	viagem, _ := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarViagem, carteiraMotorista, 2, ledger.DadosRegistrarViagem{ViagemID: "trip-fluxo", EmpresaID: "empresa-a", CaronaID: carona.ID, Participacoes: []ledger.ParticipacaoViagem{{ItinerarioID: iti.ID, PassageiroID: carteiraPass, EscrowID: reserva.EscrowID}}}, chavesMotorista)
-	resultadoViagem, err := estado.IniciarCorrida(loginMot.Token, comum.IniciarCorridaDados{CaronaID: carona.ID, Evento: viagem})
+	embarcar := func(codigoInformado string) comum.IniciarCorridaDados {
+		t.Helper()
+		dados := ledger.DadosRegistrarViagem{ViagemID: "trip-fluxo", EmpresaID: "empresa-a", CaronaID: carona.ID, ConferirEmbarques: true, Participacoes: []ledger.ParticipacaoViagem{{ItinerarioID: iti.ID, PassageiroID: carteiraPass, EscrowID: reserva.EscrowID, CodigoEmbarque: codigoInformado}}}
+		viagem, err := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarViagem, carteiraMotorista, 2, dados, chavesMotorista)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return comum.IniciarCorridaDados{CaronaID: carona.ID, Evento: viagem}
+	}
+	for _, invalido := range []string{"", ledger.CodigoEmbarque(chavesPass, reserva.EscrowID, "empresa-b", carona.ID)} {
+		pedido := embarcar(invalido)
+		if _, err := estado.IniciarCorrida(loginMot.Token, pedido); err == nil {
+			t.Fatal("servidor aceitou embarque sem o código daquela carona")
+		}
+		if err := ld.store.Preparar(pedido.Evento, time.Second); err == nil {
+			t.Fatal("réplica aceitou embarque sem o código daquela carona")
+		}
+	}
+	pedido := embarcar(codigo)
+	resultadoViagem, err := estado.IniciarCorrida(loginMot.Token, pedido)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resultadoViagem.Presentes != 1 || resultadoViagem.PagamentosFeitos != 1 {
+	if resultadoViagem.Presentes != 1 || ld.store.Saldo(carteiraMotorista).Disponivel != 0 {
 		t.Fatalf("registro de embarque incompleto: %+v", resultadoViagem)
+	}
+	if _, err := estado.IniciarCorrida(loginMot.Token, pedido); err == nil {
+		t.Fatal("servidor aceitou reaproveitar o código após o embarque")
+	}
+	conclusao, err := ledger.NovoComandoAssinado(ledger.OperacaoConcluirCarona, carteiraMotorista, 3, ledger.DadosConcluirCarona{EmpresaID: "empresa-a", CaronaID: carona.ID}, chavesMotorista)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := estado.ConcluirCorrida(loginMot.Token, comum.IniciarCorridaDados{CaronaID: carona.ID, Evento: conclusao}); err != nil {
+		t.Fatal(err)
+	}
+	if repasses := ld.store.Repasses(conclusao.CriadoEm.Format("2006-01")); len(repasses) != 1 || repasses[0].Valor != 3500 {
+		t.Fatalf("repasse não disponível para acerto: %+v", repasses)
 	}
 	if saldo := ld.store.Saldo(carteiraMotorista); saldo.Disponivel != 3500 {
 		t.Fatalf("motorista não recebeu atomicamente: %+v", saldo)

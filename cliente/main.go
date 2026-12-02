@@ -50,6 +50,8 @@ func main() {
 			avaliarMotorista(conexao)
 		case "8":
 			consultarReputacao(conexao)
+		case "9":
+			registrarOcorrencia(conexao, "denuncia")
 		case "0":
 			fmt.Println("Cliente passageiro encerrado.")
 			return

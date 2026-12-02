@@ -23,6 +23,7 @@ const (
 	OperacaoLiquidarEscrow      TipoOperacao = "liquidar_escrow"
 	OperacaoCancelarEscrow      TipoOperacao = "cancelar_escrow"
 	OperacaoRegistrarViagem     TipoOperacao = "registrar_viagem"
+	OperacaoConcluirCarona      TipoOperacao = "concluir_carona"
 	OperacaoRegistrarReputacao  TipoOperacao = "registrar_reputacao"
 )
 
@@ -48,6 +49,7 @@ type Registro struct {
 	Anteriores   map[string]string `json:"anteriores"`
 	Hash         string            `json:"hash"`
 	ConfirmadoEm time.Time         `json:"confirmado_em"`
+	Votos        map[string]string `json:"votos,omitempty"`
 }
 
 type Saldo struct {
@@ -56,21 +58,25 @@ type Saldo struct {
 }
 
 type Beneficiario struct {
-	CarteiraID string `json:"carteira_id"`
-	Valor      int64  `json:"valor"`
-	EmpresaID  string `json:"empresa_id,omitempty"`
-	TrechoID   string `json:"trecho_id,omitempty"`
+	CarteiraID   string `json:"carteira_id"`
+	Valor        int64  `json:"valor"`
+	EmpresaID    string `json:"empresa_id,omitempty"`
+	TrechoID     string `json:"trecho_id,omitempty"`
+	HashEmbarque string `json:"hash_embarque,omitempty"`
 }
 
 type Escrow struct {
-	ID            string         `json:"id"`
-	ItinerarioID  string         `json:"itinerario_id"`
-	PassageiroID  string         `json:"passageiro_id"`
-	ValorTotal    int64          `json:"valor_total"`
-	Beneficiarios []Beneficiario `json:"beneficiarios"`
-	Status        string         `json:"status"`
-	CriadoEm      time.Time      `json:"criado_em"`
-	FinalizadoEm  *time.Time     `json:"finalizado_em,omitempty"`
+	ID                string         `json:"id"`
+	ItinerarioID      string         `json:"itinerario_id"`
+	PassageiroID      string         `json:"passageiro_id"`
+	ValorTotal        int64          `json:"valor_total"`
+	Beneficiarios     []Beneficiario `json:"beneficiarios"`
+	Status            string         `json:"status"`
+	CriadoEm          time.Time      `json:"criado_em"`
+	FinalizadoEm      *time.Time     `json:"finalizado_em,omitempty"`
+	EmpresaPagadora   string         `json:"empresa_pagadora,omitempty"`
+	PrimeiraSaida     *time.Time     `json:"primeira_saida,omitempty"`
+	MotivoFinalizacao string         `json:"motivo_finalizacao,omitempty"`
 }
 
 type EventoReputacao struct {
@@ -87,9 +93,10 @@ type EventoReputacao struct {
 // ParticipacaoViagem identifica quem realmente embarcou em um itinerário.
 // O motorista registra somente carteiras que possuam escrow para sua carona.
 type ParticipacaoViagem struct {
-	ItinerarioID string `json:"itinerario_id"`
-	PassageiroID string `json:"passageiro_id"`
-	EscrowID     string `json:"escrow_id"`
+	ItinerarioID   string `json:"itinerario_id"`
+	PassageiroID   string `json:"passageiro_id"`
+	EscrowID       string `json:"escrow_id"`
+	CodigoEmbarque string `json:"codigo_embarque,omitempty"`
 }
 
 type EventoViagem struct {
@@ -99,12 +106,14 @@ type EventoViagem struct {
 	MotoristaID   string               `json:"motorista_id"`
 	Participacoes []ParticipacaoViagem `json:"participacoes"`
 	IniciadaEm    time.Time            `json:"iniciada_em"`
+	ConcluidaEm   *time.Time           `json:"concluida_em,omitempty"`
 }
 
 type PassageiroCarona struct {
 	ItinerarioID string `json:"itinerario_id"`
 	PassageiroID string `json:"passageiro_id"`
 	EscrowID     string `json:"escrow_id"`
+	HashEmbarque string `json:"hash_embarque"`
 }
 
 type DadosRegistrarIdentidade struct {
@@ -122,10 +131,12 @@ type DadosEmitirCreditos struct {
 }
 
 type DadosBloquearEscrow struct {
-	EscrowID      string         `json:"escrow_id"`
-	ItinerarioID  string         `json:"itinerario_id"`
-	PassageiroID  string         `json:"passageiro_id"`
-	Beneficiarios []Beneficiario `json:"beneficiarios"`
+	EscrowID        string         `json:"escrow_id"`
+	ItinerarioID    string         `json:"itinerario_id"`
+	PassageiroID    string         `json:"passageiro_id"`
+	Beneficiarios   []Beneficiario `json:"beneficiarios"`
+	EmpresaPagadora string         `json:"empresa_pagadora,omitempty"`
+	PrimeiraSaida   *time.Time     `json:"primeira_saida,omitempty"`
 }
 
 type DadosLiquidarEscrow struct {
@@ -133,17 +144,35 @@ type DadosLiquidarEscrow struct {
 }
 
 type DadosCancelarEscrow struct {
-	EscrowID  string         `json:"escrow_id"`
-	Devolucao int64          `json:"devolucao"`
-	Retencoes []Beneficiario `json:"retencoes,omitempty"`
-	Motivo    string         `json:"motivo"`
+	EscrowID   string         `json:"escrow_id"`
+	Devolucao  int64          `json:"devolucao"`
+	Retencoes  []Beneficiario `json:"retencoes,omitempty"`
+	Motivo     string         `json:"motivo"`
+	Modalidade string         `json:"modalidade,omitempty"`
 }
 
 type DadosRegistrarViagem struct {
-	ViagemID      string               `json:"viagem_id"`
-	EmpresaID     string               `json:"empresa_id"`
-	CaronaID      string               `json:"carona_id"`
-	Participacoes []ParticipacaoViagem `json:"participacoes"`
+	ViagemID          string               `json:"viagem_id"`
+	EmpresaID         string               `json:"empresa_id"`
+	CaronaID          string               `json:"carona_id"`
+	Participacoes     []ParticipacaoViagem `json:"participacoes"`
+	Ausentes          []string             `json:"ausentes,omitempty"`
+	ConferirEmbarques bool                 `json:"conferir_embarques,omitempty"`
+}
+
+type DadosConcluirCarona struct {
+	EmpresaID string `json:"empresa_id"`
+	CaronaID  string `json:"carona_id"`
+}
+
+type Repasse struct {
+	EscrowID         string    `json:"escrow_id"`
+	EmpresaPagadora  string    `json:"empresa_pagadora"`
+	EmpresaMotorista string    `json:"empresa_motorista"`
+	MotoristaID      string    `json:"motorista_id"`
+	TrechoID         string    `json:"trecho_id"`
+	Valor            int64     `json:"valor"`
+	RealizadoEm      time.Time `json:"realizado_em"`
 }
 
 type DadosReputacao struct {

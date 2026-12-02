@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"vaijunto/comum"
+	"vaijunto/ledger"
 )
 
 // Cada aresta representa um trecho que pode entrar na viagem. A empresa faz
@@ -108,12 +109,17 @@ func (e *Estado) BuscarItinerariosDetalhado(token string, dados comum.BuscarItin
 		resultado.Itinerarios = resultado.Itinerarios[:20]
 	}
 
-	e.mutex.Lock()
 	for i := range resultado.Itinerarios {
-		e.proximoItinerario++
-		resultado.Itinerarios[i].ID = fmt.Sprintf("ITI-%03d", e.proximoItinerario)
+		id, err := ledger.NovoID("ITI-" + e.empresaID)
+		if err != nil {
+			return comum.ResultadoBuscaItinerarios{}, fmt.Errorf("gerar identificador do itinerário: %w", err)
+		}
+		resultado.Itinerarios[i].ID = id
 		resultado.Itinerarios[i].Origem = dados.Origem
 		resultado.Itinerarios[i].Destino = dados.Destino
+	}
+	e.mutex.Lock()
+	for i := range resultado.Itinerarios {
 		e.itinerarios[resultado.Itinerarios[i].ID] = &itinerarioPendente{
 			Passageiro: passageiro,
 			Itinerario: resultado.Itinerarios[i],

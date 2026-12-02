@@ -23,6 +23,7 @@ type ConexaoTCP struct {
 	NomeLogado    string
 	UsuarioLogado string
 	CarteiraID    string
+	EmpresaID     string
 	ChavePublica  string
 	NonceLedger   uint64
 	Identidade    *IdentidadeCliente

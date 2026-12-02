@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"vaijunto/comum"
+	"vaijunto/ledger"
 )
 
 var (
@@ -27,6 +28,7 @@ func (e *Estado) registrarDecisaoCommit(
 		ID: fmt.Sprintf("RES-%03d", e.proximaReserva), TransacaoID: transacaoID,
 		Passageiro: passageiroLogin, NomePassageiro: passageiroNome,
 		Status: comum.StatusReservaConfirmada, CriadaEm: time.Now(), Itinerario: itinerario, EscrowID: escrowID,
+		ComCodigoEmbarque: escrowID != "",
 	}
 	if reserva.Itinerario.Vagas > 0 {
 		reserva.Itinerario.Vagas--
@@ -36,14 +38,29 @@ func (e *Estado) registrarDecisaoCommit(
 		Reserva: reserva, Participantes: persistirParticipantes(participantes),
 		AtualizadaEm: time.Now(), EmProcessamento: true,
 	}
+	if escrowID != "" {
+		registro.Status = statusCoordenacaoEscrow
+	}
 	e.coordenacoes[registro.ID] = registro
 	if err := e.salvarEstadoSemLock(); err != nil {
 		delete(e.coordenacoes, registro.ID)
 		e.proximaReserva--
 		return nil, errors.New("não foi possível registrar a decisão da transação")
 	}
-	registrar("COORDENADOR_DECISAO transacao=%s decisao=commit participantes=%d", registro.ID, len(registro.Participantes))
+	registrar("COORDENADOR_DECISAO transacao=%s decisao=%s participantes=%d", registro.ID, registro.Status, len(registro.Participantes))
 	return copiarCoordenacao(registro), nil
+}
+
+func (e *Estado) registrarEscrowConfirmado(id string) error {
+	e.mutex.Lock()
+	defer e.mutex.Unlock()
+	registro := e.coordenacoes[id]
+	registro.Status = statusCoordenacaoCommit
+	if err := e.salvarEstadoSemLock(); err != nil {
+		registro.Status = statusCoordenacaoEscrow
+		return err
+	}
+	return nil
 }
 
 func persistirParticipantes(participantes []participanteReserva) []participanteCoordenacao {
@@ -181,6 +198,13 @@ func (e *Estado) concluirAbortoCoordenacao(transacaoID string) error {
 	if !ok {
 		return errors.New("coordenação não encontrada")
 	}
+	if e.ledger != nil && registro.Reserva.EscrowID != "" {
+		if esc, existe := e.ledger.store.Escrow(registro.Reserva.EscrowID); existe && esc.Status == ledger.EscrowBloqueado {
+			if err := e.cancelarEscrowPeloNo(esc.ID, "reserva distribuída abortada"); err != nil {
+				return err
+			}
+		}
+	}
 	registro.Status = statusCoordenacaoAbortada
 	registro.EmProcessamento = false
 	registro.AtualizadaEm = time.Now()
@@ -237,7 +261,7 @@ func (e *Estado) recuperarCoordenacoesPendentes() {
 		if registro.EmProcessamento {
 			continue
 		}
-		if registro.Status == statusCoordenacaoCommit || registro.Status == statusCoordenacaoAbort {
+		if registro.Status == statusCoordenacaoCommit || registro.Status == statusCoordenacaoAbort || registro.Status == statusCoordenacaoEscrow {
 			registro.EmProcessamento = true
 			ids = append(ids, id)
 		}
@@ -260,6 +284,24 @@ func (e *Estado) recuperarCoordenacao(transacaoID string) {
 	e.mutex.Unlock()
 
 	switch copia.Status {
+	case statusCoordenacaoEscrow:
+		defer func() {
+			e.mutex.Lock()
+			e.coordenacoes[copia.ID].EmProcessamento = false
+			e.mutex.Unlock()
+		}()
+		if e.ledger == nil {
+			return
+		}
+		if _, existe := e.ledger.store.Escrow(copia.Reserva.EscrowID); existe {
+			if err := e.registrarEscrowConfirmado(copia.ID); err != nil {
+				e.registrarErroRecuperacao(copia.ID, err)
+			}
+			return
+		}
+		if err := e.decidirAbortarCoordenacao(copia.ID, "escrow não confirmado"); err != nil {
+			e.registrarErroRecuperacao(copia.ID, err)
+		}
 	case statusCoordenacaoCommit:
 		err := e.aplicarCommitCoordenacao(copia)
 		if errors.Is(err, errParticipanteAbortado) {
@@ -274,7 +316,9 @@ func (e *Estado) recuperarCoordenacao(transacaoID string) {
 				e.registrarErroRecuperacao(copia.ID, erroAbort)
 				return
 			}
-			_ = e.concluirAbortoCoordenacao(copia.ID)
+			if err := e.concluirAbortoCoordenacao(copia.ID); err != nil {
+				e.registrarErroRecuperacao(copia.ID, err)
+			}
 			return
 		}
 		if err != nil {

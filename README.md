@@ -62,10 +62,11 @@ sequenceDiagram
     C-->>P: reserva confirmada
 ```
 
-O escrow descreve exatamente um beneficiário por trecho. O servidor rejeita mudança de preço, motorista, rota, assinatura, nonce ou carteira. No início da corrida, o motorista marca os passageiros que realmente embarcaram e assina esse registro. O pagamento só é liquidado quando todos os trechos do itinerário possuem presença comprovada.
+O escrow descreve um beneficiário por trecho. O código de embarque confirma a presença. Ao chegar ao destino, o motorista escolhe **Concluir corrida**. Após a última conclusão do itinerário, a rede debita o escrow, passa o valor pela empresa do passageiro e credita todos os motoristas na mesma operação. Qualquer nó fornece os repasses e o saldo a compensar por empresa em `GET /api/v1/ledger/settlements?month=AAAA-MM`.
 
 ### Cancelamento
 
+- Cada réplica aplica a regra a partir da primeira saída registrada no escrow e do horário do comando assinado.
 - Com pelo menos 24 horas de antecedência: devolução integral.
 - Com menos de 24 horas: 80% retorna ao passageiro e 20% é distribuído aos motoristas dos trechos.
 - Cancelamento pelo motorista: devolução integral e invalidação distribuída da reserva.
@@ -81,7 +82,7 @@ A avaliação é um comando assinado. Só é aceita após uma reserva concluída
 | `add token` | menu “Recarregar conta”; pagamento por cartão fictício e emissão assinada `emitir_creditos` |
 | blockchain com tokens | saldos, escrows, emissões e liquidações encadeados e replicados |
 | registros de viagens | `registrar_viagem`, assinado pelo motorista com as presenças |
-| iniciar corrida | opção no terminal do motorista, com conferência de cada passageiro |
+| iniciar corrida | o passageiro abre “Minhas reservas” e informa ao motorista o código da carona |
 | avaliações | evento assinado e permitido somente após viagem comprovada |
 | impedir adulteração | Ed25519, nonce, hashes predecessores e auditoria na inicialização |
 

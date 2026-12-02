@@ -41,6 +41,7 @@ type Relatorio struct {
 	Aprovado                  bool                         `json:"aprovado"`
 	ReservasConfirmadasFinais int                          `json:"reservas_confirmadas_finais"`
 	reservasConfirmadas       []comum.Reserva
+	tentativasReserva         []resultadoOperacao
 }
 
 func montarRelatorio(config configuracao, _ []empresaAlvo, inicio, fim time.Time, coletor *coletor) Relatorio {
@@ -59,6 +60,9 @@ func montarRelatorio(config configuracao, _ []empresaAlvo, inicio, fim time.Time
 	latencias := make([]float64, 0, len(resultados))
 	var soma float64
 	for _, resultado := range resultados {
+		if resultado.Usuario != "" {
+			relatorio.tentativasReserva = append(relatorio.tentativasReserva, resultado)
+		}
 		relatorio.Metricas.Total++
 		relatorio.Metricas.PorCategoria[resultado.Categoria]++
 		if resultado.Parcial {

@@ -34,6 +34,7 @@ func entrarComUsuario(conexao *comum.ConexaoTCP, usuario, senha string) bool {
 	conexao.NomeLogado = dados.Nome
 	conexao.UsuarioLogado = dados.Usuario
 	conexao.CarteiraID = dados.CarteiraID
+	conexao.EmpresaID = dados.EmpresaID
 	conexao.ChavePublica = dados.ChavePublica
 	conexao.NonceLedger = dados.NonceLedger
 	if dados.CarteiraID != "" {

@@ -109,26 +109,28 @@ func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string, comando
 		}
 		preparados = append(preparados, participante)
 	}
-	if e.ledger != nil {
-		if _, err = e.ledger.Submeter(comandoEscrow); err != nil {
-			e.abortarParticipantes(transacaoID, preparados, cliente)
-			liberarProcessamento()
-			return comum.Reserva{}, fmt.Errorf("créditos não puderam ser bloqueados: %w", err)
-		}
-	}
-
 	registro, err := e.registrarDecisaoCommit(
 		transacaoID, itinerarioID, passageiroLogin, passageiroNome, escrowID, itinerario, preparados,
 	)
 	if err != nil {
 		e.abortarParticipantes(transacaoID, preparados, cliente)
 		if e.ledger != nil {
-			if esc, ok := e.ledger.store.Escrow(escrowID); ok {
-				_ = e.cancelarEscrowPeloNo(escrowID, esc.ValorTotal, nil, "falha antes da decisão da reserva")
+			if _, ok := e.ledger.store.Escrow(escrowID); ok {
+				_ = e.cancelarEscrowPeloNo(escrowID, "falha antes da decisão da reserva")
 			}
 		}
 		liberarProcessamento()
 		return comum.Reserva{}, err
+	}
+	if e.ledger != nil {
+		if _, err := e.ledger.Submeter(comandoEscrow); err != nil {
+			e.registrarErroRecuperacao(transacaoID, err)
+			return comum.Reserva{}, fmt.Errorf("créditos não puderam ser bloqueados: %w", err)
+		}
+		if err := e.registrarEscrowConfirmado(transacaoID); err != nil {
+			e.registrarErroRecuperacao(transacaoID, err)
+			return comum.Reserva{}, fmt.Errorf("reserva em recuperação: %w", err)
+		}
 	}
 
 	err = e.aplicarCommitCoordenacao(registro)
@@ -138,11 +140,6 @@ func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string, comando
 		return comum.Reserva{}, err
 	}
 	if errors.Is(err, errParticipanteAbortado) {
-		if e.ledger != nil {
-			if esc, ok := e.ledger.store.Escrow(escrowID); ok && esc.Status == ledger.EscrowBloqueado {
-				_ = e.cancelarEscrowPeloNo(escrowID, esc.ValorTotal, nil, "participante perdeu a preparação")
-			}
-		}
 		if erroDecisao := e.decidirAbortarCoordenacao(transacaoID, err.Error()); erroDecisao != nil {
 			return comum.Reserva{}, erroDecisao
 		}
@@ -153,7 +150,10 @@ func (e *Estado) confirmarReservaDistribuida(token, itinerarioID string, comando
 			e.registrarErroRecuperacao(transacaoID, erroAbort)
 			return comum.Reserva{}, fmt.Errorf("reserva em recuperação: %w", erroAbort)
 		}
-		_ = e.concluirAbortoCoordenacao(transacaoID)
+		if err := e.concluirAbortoCoordenacao(transacaoID); err != nil {
+			e.registrarErroRecuperacao(transacaoID, err)
+			return comum.Reserva{}, fmt.Errorf("reserva em recuperação: %w", err)
+		}
 		liberarProcessamento()
 		return comum.Reserva{}, errors.New("a reserva foi abortada porque um participante perdeu a preparação")
 	}

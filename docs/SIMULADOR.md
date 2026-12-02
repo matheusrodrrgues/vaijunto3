@@ -60,6 +60,8 @@ O simulador executa `docker compose stop empresa-b`, mantém a carga nas demais 
 
 ## Verificações
 
+A auditoria repete o login nas contas que enviaram pedidos de reserva. O relatório compara as confirmações da execução com as reservas encontradas após a recuperação.
+
 O resultado é reprovado quando:
 
 - um trecho aparece em mais reservas do que a capacidade informada;

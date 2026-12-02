@@ -28,6 +28,7 @@ func mostrarMenu(conexao *comum.ConexaoTCP) {
 	fmt.Println("6 - Recarregar conta")
 	fmt.Println("7 - Avaliar motorista")
 	fmt.Println("8 - Consultar reputação pública")
+	fmt.Println("9 - Registrar denúncia sobre uma reserva")
 	fmt.Println("0 - Encerrar programa")
 	fmt.Println("================================")
 }

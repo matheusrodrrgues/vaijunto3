@@ -29,9 +29,10 @@ Abra quatro terminais: passageiro, motorista, logs e auditoria. Crie contas nova
 4. Mostrar a emissão no ledger e o novo saldo.
 5. Confirmar a reserva e mostrar o valor bloqueado em escrow.
 6. Explicar assinatura, nonce, hashes e quórum 2/3.
-7. No terminal do motorista, iniciar a corrida e marcar o passageiro presente.
-8. Mostrar o pagamento liberado e registrar uma avaliação pelo passageiro.
-9. Abrir `/api/v1/ledger/audit` e a reputação pública.
+7. Abrir “Minhas reservas” no terminal do passageiro e digitar o código exibido no terminal do motorista ao iniciar a corrida.
+8. Mostrar que o saldo continua bloqueado após o embarque. Concluir a corrida no menu do motorista e repetir para cada carona do itinerário.
+9. Mostrar o pagamento após a última conclusão e registrar uma avaliação pelo passageiro.
+10. Abrir `/api/v1/ledger/audit`, `/api/v1/ledger/settlements?month=AAAA-MM` e a reputação pública.
 
 ## Demonstração principal
 
@@ -40,8 +41,8 @@ Abra quatro terminais: passageiro, motorista, logs e auditoria. Crie contas nova
 3. Passageiro recarrega a carteira usando o cartão fictício.
 4. Passageiro confirma a reserva; destacar que o pagamento é assinado no cliente.
 5. Consultar carteira: disponível diminuiu e bloqueado aumentou.
-6. O motorista inicia a corrida e confirma quem embarcou.
-7. Consultar carteira e mostrar que o pagamento foi liberado.
+6. Cada motorista inicia sua corrida e confere os códigos de embarque.
+7. Concluir cada carona. Mostrar o pagamento liberado após a última conclusão.
 8. O passageiro avalia o motorista e consulta a reputação pública.
 
 Comandos úteis:
@@ -54,6 +55,12 @@ Invoke-RestMethod http://localhost:8083/api/v1/ledger/audit
 ```
 
 ## Demonstração de tolerância a falha
+
+Repita o cenário em três computadores conforme o [roteiro de inicialização](roteiro_inicializacao.md). Para o teste de adulteração, use uma cópia do volume de demonstração de um nó com o nó parado. Preserve o volume original para recuperação. Confirme no log e na auditoria que a réplica com o histórico alterado é rejeitada e que os outros dois nós continuam processando recargas. O teste automatizado abaixo simula uma réplica atrasada recebendo histórico incorreto e, depois, uma cópia íntegra.
+
+```powershell
+go test ./servidor -run TestLedgerDistribuidoMantemQuorumComUmNoForaERecuperaReplica -v
+```
 
 1. Pare a empresa C: `docker compose stop empresa-c`.
 2. Cadastre ou execute uma operação financeira pelas empresas A/B.

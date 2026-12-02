@@ -12,7 +12,7 @@ func main() {
 	config := configuracao{}
 	flag.StringVar(&config.empresasTCP, "empresas", valorAmbienteSimulador("VAIJUNTO_SIM_EMPRESAS", "empresa-a=127.0.0.1:9001,empresa-b=127.0.0.1:9002,empresa-c=127.0.0.1:9003"), "IDs e endereços TCP")
 	flag.StringVar(&config.empresasREST, "rest", valorAmbienteSimulador("VAIJUNTO_SIM_REST", "empresa-a=http://127.0.0.1:8081,empresa-b=http://127.0.0.1:8082,empresa-c=http://127.0.0.1:8083"), "IDs e URLs REST")
-	flag.StringVar(&config.usuario, "usuario", "cliente", "usuário passageiro existente em todas as empresas")
+	flag.StringVar(&config.usuario, "usuario", "cliente", "prefixo dos usuários criados pelo simulador")
 	flag.StringVar(&config.senha, "senha", "1234", "senha do passageiro")
 	flag.StringVar(&config.origem, "origem", "Salvador", "cidade de origem")
 	flag.StringVar(&config.destino, "destino", "Montes Claros", "cidade de destino")

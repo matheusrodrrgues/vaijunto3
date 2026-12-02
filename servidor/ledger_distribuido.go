@@ -20,13 +20,14 @@ import (
 const duracaoPreparacaoLedger = 20 * time.Second
 
 type LedgerDistribuido struct {
-	mu      sync.Mutex
-	empresa string
-	noID    string
-	chaves  ledger.ParDeChaves
-	store   *ledger.Store
-	pares   []EmpresaRemota
-	cliente *http.Client
+	mu          sync.Mutex
+	empresa     string
+	noID        string
+	chaves      ledger.ParDeChaves
+	store       *ledger.Store
+	pares       []EmpresaRemota
+	cliente     *http.Client
+	chavesPares sync.Map
 }
 
 type respostaLedger struct {
@@ -34,6 +35,12 @@ type respostaLedger struct {
 	Status    string          `json:"status"`
 	Registro  ledger.Registro `json:"registro,omitempty"`
 	Erro      string          `json:"erro,omitempty"`
+	Voto      string          `json:"voto,omitempty"`
+}
+
+type chaveLedger struct {
+	EmpresaID string `json:"empresa_id"`
+	Publica   string `json:"publica"`
 }
 
 type identificarComandoLedger struct {
@@ -157,82 +164,117 @@ func (l *LedgerDistribuido) Submeter(comando ledger.Comando) (ledger.Registro, e
 	return l.submeterSemTrava(comando)
 }
 
+func (l *LedgerDistribuido) prepararVoto(comando ledger.Comando) (respostaLedger, error) {
+	if err := l.store.Preparar(comando, duracaoPreparacaoLedger); err != nil {
+		return respostaLedger{}, err
+	}
+	registro, err := l.store.Proposta(comando.ID)
+	if err != nil {
+		return respostaLedger{}, err
+	}
+	voto, err := ledger.AssinarVoto(registro.Hash, l.chaves)
+	return respostaLedger{EmpresaID: l.empresa, Status: "preparada", Registro: registro, Voto: voto}, err
+}
+
 func (l *LedgerDistribuido) submeterSemTrava(comando ledger.Comando) (ledger.Registro, error) {
-	total := len(l.pares) + 1
-	quorum := total/2 + 1
-	type resultado struct {
-		empresa string
-		erro    error
+	local, err := l.prepararVoto(comando)
+	if err != nil {
+		return ledger.Registro{}, err
 	}
-	preparacoes := make(chan resultado, total)
-	go func() {
-		preparacoes <- resultado{empresa: l.empresa, erro: l.store.Preparar(comando, duracaoPreparacaoLedger)}
-	}()
+	registro := local.Registro
+	if len(registro.Votos) != 0 {
+		return registro, nil
+	}
+	registro.Votos = map[string]string{l.empresa: local.Voto}
+	type preparacao struct {
+		par      EmpresaRemota
+		resposta respostaLedger
+		err      error
+	}
+	respostas := make(chan preparacao, len(l.pares))
+	tentadas := map[string]bool{l.empresa: true}
 	for _, par := range l.pares {
-		par := par
-		go func() { preparacoes <- resultado{empresa: par.ID, erro: l.prepararRemoto(par, comando)} }()
+		tentadas[par.ID] = true
+		go func(par EmpresaRemota) {
+			var resposta respostaLedger
+			err := l.chamar(par, "/api/v1/ledger/prepare", comando, comando.ID, &resposta)
+			respostas <- preparacao{par, resposta, err}
+		}(par)
 	}
-	preparadas := make(map[string]bool)
-	for i := 0; i < total; i++ {
-		r := <-preparacoes
-		if r.erro == nil {
-			preparadas[r.empresa] = true
+	for range l.pares {
+		r := <-respostas
+		if r.err == nil && r.resposta.EmpresaID == r.par.ID && r.resposta.Registro.Hash == registro.Hash &&
+			ledger.VerificarVoto(registro.Hash, r.resposta.Voto, l.chaveDaEmpresa(r.par.ID)) {
+			registro.Votos[r.par.ID] = r.resposta.Voto
 		}
 	}
-	if len(preparadas) < quorum {
-		l.abortarPreparadas(comando.ID, preparadas)
-		return ledger.Registro{}, fmt.Errorf("quórum não alcançado na preparação: %d/%d", len(preparadas), quorum)
+	if err := l.receberCertificado(registro); err != nil {
+		l.abortarPreparadas(comando.ID, tentadas)
+		return ledger.Registro{}, err
 	}
 
-	type confirmacao struct {
-		registro ledger.Registro
-		erro     error
-	}
-	confirmacoes := make(chan confirmacao, len(preparadas))
-	for empresa := range preparadas {
-		empresa := empresa
-		go func() {
-			if empresa == l.empresa {
-				r, err := l.store.Confirmar(comando.ID)
-				confirmacoes <- confirmacao{r, err}
-				return
+	// A decisão certificada já está no disco local. A entrega aos pares pode
+	// ser repetida pela sincronização quando a resposta ou a conexão se perde.
+	var entregas sync.WaitGroup
+	for _, par := range l.pares {
+		entregas.Add(1)
+		go func(par EmpresaRemota) {
+			defer entregas.Done()
+			var resposta respostaLedger
+			if err := l.chamar(par, "/api/v1/ledger/commit", registro, comando.ID, &resposta); err != nil {
+				registrarTecnico("LEDGER_COMMIT_PENDENTE par=%s comando=%s erro=%q", par.ID, comando.ID, err.Error())
 			}
-			par, ok := l.parPorID(empresa)
-			if !ok {
-				confirmacoes <- confirmacao{erro: errors.New("par não encontrado")}
-				return
-			}
-			r, err := l.confirmarRemoto(par, comando.ID)
-			confirmacoes <- confirmacao{r, err}
-		}()
+		}(par)
 	}
-	confirmadas := 0
-	var registro ledger.Registro
-	for range preparadas {
-		r := <-confirmacoes
-		if r.erro == nil {
-			confirmadas++
-			if registro.Hash == "" {
-				registro = r.registro
-			}
-		}
-	}
-	if confirmadas < quorum {
-		return ledger.Registro{}, fmt.Errorf("quórum não alcançado na confirmação: %d/%d; recuperação automática continuará", confirmadas, quorum)
-	}
-	registrar("LEDGER_CONFIRMADO comando=%s tipo=%s autor=%s quorum=%d/%d", comando.ID, comando.Tipo, comando.Autor, confirmadas, total)
+	entregas.Wait()
+	registrar("LEDGER_CONFIRMADO comando=%s tipo=%s votos=%d", comando.ID, comando.Tipo, len(registro.Votos))
 	return registro, nil
 }
 
-func (l *LedgerDistribuido) prepararRemoto(par EmpresaRemota, comando ledger.Comando) error {
-	var resposta respostaLedger
-	return l.chamar(par, "/api/v1/ledger/prepare", comando, comando.ID, &resposta)
+func (l *LedgerDistribuido) receberCertificado(registro ledger.Registro) error {
+	quorum := (len(l.pares)+1)/2 + 1
+	if len(registro.Votos) < quorum || !registro.ConfirmadoEm.Equal(registro.Comando.CriadoEm) {
+		return errors.New("registro não possui certificado de quórum")
+	}
+	chaves := make(map[string]bool)
+	for empresa, assinatura := range registro.Votos {
+		chave := l.chaveDaEmpresa(empresa)
+		if ledger.VerificarVoto(registro.Hash, assinatura, chave) {
+			chaves[chave] = true
+		}
+	}
+	if len(chaves) < quorum {
+		return errors.New("registro não possui votos válidos da maioria")
+	}
+	return l.store.Importar(registro)
 }
 
-func (l *LedgerDistribuido) confirmarRemoto(par EmpresaRemota, id string) (ledger.Registro, error) {
-	var resposta respostaLedger
-	err := l.chamar(par, "/api/v1/ledger/commit", identificarComandoLedger{ID: id}, id, &resposta)
-	return resposta.Registro, err
+func (l *LedgerDistribuido) chaveDaEmpresa(empresa string) string {
+	if empresa == l.empresa {
+		return l.chaves.Publica
+	}
+	par, ok := l.parPorID(empresa)
+	if !ok {
+		return ""
+	}
+	if chave, encontrada := l.chavesPares.Load(empresa); encontrada {
+		return chave.(string)
+	}
+	if identidade, encontrada := l.store.Identidade("node:" + empresa); encontrada {
+		chave, _ := l.chavesPares.LoadOrStore(empresa, identidade.ChavePublica)
+		return chave.(string)
+	}
+	resp, err := l.cliente.Get(par.URLBase + "/api/v1/ledger/key")
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	var identidade chaveLedger
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&identidade) != nil || identidade.EmpresaID != empresa || identidade.Publica == "" {
+		return ""
+	}
+	chave, _ := l.chavesPares.LoadOrStore(empresa, identidade.Publica)
+	return chave.(string)
 }
 
 func (l *LedgerDistribuido) abortarPreparadas(id string, empresas map[string]bool) {
@@ -304,7 +346,10 @@ func (l *LedgerDistribuido) sincronizar() {
 		resp.Body.Close()
 		cancel()
 		for _, r := range registros {
-			if err := l.store.Importar(r); err != nil && !stringsContem(err.Error(), "encadeamento inválido") {
+			if len(r.Votos) == 0 {
+				continue
+			}
+			if err := l.receberCertificado(r); err != nil && !stringsContem(err.Error(), "encadeamento inválido") {
 				registrarTecnico("LEDGER_SINCRONIA_FALHOU par=%s registro=%s erro=%q", par.ID, r.Comando.ID, err.Error())
 			}
 		}

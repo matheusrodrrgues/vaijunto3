@@ -47,6 +47,8 @@ func main() {
 			consultarCarteira(conexao)
 		case "8":
 			consultarMinhaReputacao(conexao)
+		case "9":
+			concluirCorrida(conexao)
 		case "0":
 			fmt.Println("Cliente motorista encerrado.")
 			return

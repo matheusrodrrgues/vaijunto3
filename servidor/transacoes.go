@@ -259,7 +259,7 @@ func (e *Estado) ResumoTransacoes() comum.ResumoTransacoesREST {
 	}
 	for _, coordenacao := range e.coordenacoes {
 		switch coordenacao.Status {
-		case statusCoordenacaoCommit, statusCoordenacaoAbort:
+		case statusCoordenacaoCommit, statusCoordenacaoAbort, statusCoordenacaoEscrow:
 			resumo.CoordenacoesPendentes++
 		case statusCoordenacaoConcluida:
 			resumo.CoordenacoesConcluidas++

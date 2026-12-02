@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"vaijunto/comum"
@@ -30,20 +31,35 @@ func iniciarCorrida(conexao *comum.ConexaoTCP) {
 	presentes := make([]ledger.ParticipacaoViagem, 0, len(elegiveis))
 	fmt.Println("\n--- Conferência de embarque ---")
 	if len(elegiveis) == 0 {
-		fmt.Println("Não há passageiros com pagamento bloqueado para esta carona.")
+		fmt.Println("Não há reservas com código de embarque para esta carona.")
 		return
 	}
-	if len(presentes) == 0 {
-		fmt.Println("Nenhum passageiro foi marcado como presente; a corrida não será registrada no ledger.")
-		return
-	}
+	porCodigo := make(map[string]ledger.PassageiroCarona, len(elegiveis))
 	for _, p := range elegiveis {
-		confirmacao := strings.ToLower(entrada.Texto(fmt.Sprintf("Passageiro %s compareceu? (s/n): ", p.PassageiroID)))
-		if confirmacao == "s" {
-			presentes = append(presentes, ledger.ParticipacaoViagem{ItinerarioID: p.ItinerarioID, PassageiroID: p.PassageiroID, EscrowID: p.EscrowID})
-		}
+		porCodigo[p.HashEmbarque] = p
 	}
-	if strings.ToLower(entrada.Texto(fmt.Sprintf("Iniciar a corrida com %d passageiro(s) presente(s)? (s/n): ", len(presentes)))) != "s" {
+	for len(presentes) < len(elegiveis) {
+		codigo := entrada.Texto("Código do passageiro (Enter para finalizar): ")
+		codigo = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(codigo), "-", ""))
+		if codigo == "" {
+			break
+		}
+		hash := ledger.HashCodigoEmbarque(codigo)
+		p, ok := porCodigo[hash]
+		if !ok {
+			fmt.Println("Código inválido para esta corrida ou já digitado.")
+			continue
+		}
+		delete(porCodigo, hash)
+		presentes = append(presentes, ledger.ParticipacaoViagem{ItinerarioID: p.ItinerarioID, PassageiroID: p.PassageiroID, EscrowID: p.EscrowID, CodigoEmbarque: codigo})
+		fmt.Println("Embarque conferido.")
+	}
+	ausentes := make([]string, 0, len(porCodigo))
+	for _, p := range porCodigo {
+		ausentes = append(ausentes, p.EscrowID)
+	}
+	sort.Strings(ausentes)
+	if strings.ToLower(entrada.Texto(fmt.Sprintf("Registrar %d presente(s) e %d ausência(s) e iniciar a corrida? (s/n): ", len(presentes), len(ausentes)))) != "s" {
 		fmt.Println("Operação cancelada.")
 		return
 	}
@@ -52,7 +68,7 @@ func iniciarCorrida(conexao *comum.ConexaoTCP) {
 		fmt.Println("Não foi possível criar o registro da viagem:", err)
 		return
 	}
-	dados := ledger.DadosRegistrarViagem{ViagemID: viagemID, EmpresaID: carona.EmpresaID, CaronaID: carona.ID, Participacoes: presentes}
+	dados := ledger.DadosRegistrarViagem{ViagemID: viagemID, EmpresaID: carona.EmpresaID, CaronaID: carona.ID, Participacoes: presentes, Ausentes: ausentes, ConferirEmbarques: true}
 	comando, err := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarViagem, conexao.CarteiraID, conexao.NonceLedger+1, dados, conexao.Identidade.Chaves)
 	if err != nil {
 		fmt.Println("Não foi possível assinar o registro:", err)
@@ -68,5 +84,27 @@ func iniciarCorrida(conexao *comum.ConexaoTCP) {
 		fmt.Println(resposta.Mensagem)
 		return
 	}
-	fmt.Printf("Corrida iniciada. Presentes: %d | pagamentos liberados: %d\n", resultado.Presentes, resultado.PagamentosFeitos)
+	fmt.Printf("Corrida iniciada. Presentes: %d. Use “Concluir corrida” ao chegar ao destino.\n", resultado.Presentes)
+}
+
+func concluirCorrida(conexao *comum.ConexaoTCP) {
+	if conexao.Identidade == nil {
+		fmt.Println("Faça login com uma identidade do ledger.")
+		return
+	}
+	carona, ok := escolherCaronaAtiva(conexao, "Escolha a carona para concluir")
+	if !ok || strings.ToLower(entrada.Texto("Confirmar chegada ao destino? (s/n): ")) != "s" {
+		return
+	}
+	dados := ledger.DadosConcluirCarona{EmpresaID: carona.EmpresaID, CaronaID: carona.ID}
+	cmd, err := ledger.NovoComandoAssinado(ledger.OperacaoConcluirCarona, conexao.CarteiraID, conexao.NonceLedger+1, dados, conexao.Identidade.Chaves)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := conexao.Enviar(comum.AcaoConcluirCorrida, comum.IniciarCorridaDados{CaronaID: carona.ID, Evento: cmd})
+	if mostrarErro(resp, err) {
+		conexao.NonceLedger++
+		fmt.Println(resp.Mensagem)
+	}
 }

@@ -23,6 +23,7 @@ const (
 	AcaoRecarregarCarteira   = "recarregar_carteira"
 	AcaoListarEmbarques      = "listar_embarques"
 	AcaoIniciarCorrida       = "iniciar_corrida"
+	AcaoConcluirCorrida      = "concluir_corrida"
 	AcaoRegistrarAvaliacao   = "registrar_avaliacao"
 	AcaoConsultarReputacao   = "consultar_reputacao"
 	PerfilMotorista          = "motorista"
@@ -31,6 +32,7 @@ const (
 	StatusReservaCancelada   = "cancelada pelo passageiro"
 	StatusCanceladaMotorista = "cancelada pelo motorista"
 	StatusReservaConcluida   = "concluida"
+	StatusReservaAusencia    = "cancelada por ausência no embarque"
 )
 
 // Pedido e Resposta mantêm a mesma estrutura em todas as mensagens TCP.
@@ -64,6 +66,7 @@ type CadastroDados struct {
 }
 
 type LoginResposta struct {
+	EmpresaID    string `json:"empresa_id"`
 	Token        string `json:"token"`
 	Nome         string `json:"nome"`
 	Perfil       string `json:"perfil"`

@@ -35,6 +35,7 @@ type transacaoParticipante struct {
 
 const ( // FUNDAMENTOS API REST
 	statusCoordenacaoCommit    = "decisao_commit"
+	statusCoordenacaoEscrow    = "aguardando_escrow"
 	statusCoordenacaoAbort     = "decisao_abort"
 	statusCoordenacaoConcluida = "concluida"
 	statusCoordenacaoAbortada  = "abortada"
@@ -90,9 +91,8 @@ type Estado struct {
 	ganchoAposCommit       func(int) error       // gancho chamado após commit de reserva, útil para testes
 	ledger                 *LedgerDistribuido    // réplica local e coordenação por quórum do ledger do consórcio
 
-	proximaCarona     int // unir? ver dps
-	proximoItinerario int
-	proximaReserva    int
+	proximaCarona  int // unir? ver dps
+	proximaReserva int
 }
 
 // ConfigurarBuscaDistribuida informa ao estado quais empresas participam da

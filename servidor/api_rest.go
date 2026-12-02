@@ -41,10 +41,12 @@ func NovaAPIREST(configuracao ConfiguracaoServidor, estado *Estado) http.Handler
 	mux.HandleFunc("/api/v1/reservations/status", api.consultarReserva)
 	mux.HandleFunc("/api/v1/diagnostics/transactions", api.resumoTransacoes)
 	mux.HandleFunc("/api/v1/ledger/prepare", api.prepararLedger)
+	mux.HandleFunc("/api/v1/ledger/key", api.chavePublicaLedger)
 	mux.HandleFunc("/api/v1/ledger/commit", api.confirmarLedger)
 	mux.HandleFunc("/api/v1/ledger/abort", api.abortarLedger)
 	mux.HandleFunc("/api/v1/ledger/records", api.registrosLedger)
 	mux.HandleFunc("/api/v1/ledger/audit", api.auditoriaLedger)
+	mux.HandleFunc("/api/v1/ledger/settlements", api.acertosMensais)
 	mux.HandleFunc("/api/v1/ledger/balance", api.saldoLedger)
 	mux.HandleFunc("/api/v1/ledger/reputation", api.reputacaoLedger)
 	mux.HandleFunc("/", recursoRESTNaoEncontrado)
@@ -67,11 +69,23 @@ func (a *APIREST) prepararLedger(w http.ResponseWriter, r *http.Request) {
 	if !validarChaveIdempotencia(w, r, comando.ID) {
 		return
 	}
-	if err := a.estado.ledger.store.Preparar(comando, duracaoPreparacaoLedger); err != nil {
+	resposta, err := a.estado.ledger.prepararVoto(comando)
+	if err != nil {
 		escreverErroREST(w, http.StatusConflict, "ledger_preparacao_recusada", err.Error())
 		return
 	}
-	escreverJSON(w, http.StatusOK, respostaLedger{EmpresaID: a.configuracao.EmpresaID, Status: "preparada"})
+	escreverJSON(w, http.StatusOK, resposta)
+}
+
+func (a *APIREST) chavePublicaLedger(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodGet) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	escreverJSON(w, http.StatusOK, chaveLedger{EmpresaID: a.configuracao.EmpresaID, Publica: a.estado.ledger.chaves.Publica})
 }
 
 func (a *APIREST) confirmarLedger(w http.ResponseWriter, r *http.Request) {
@@ -82,16 +96,15 @@ func (a *APIREST) confirmarLedger(w http.ResponseWriter, r *http.Request) {
 		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
 		return
 	}
-	var dados identificarComandoLedger
-	if err := lerJSONREST(r, &dados); err != nil || dados.ID == "" {
-		escreverErroREST(w, http.StatusBadRequest, "comando_invalido", "id é obrigatório")
+	var registro ledger.Registro
+	if err := lerJSONREST(r, &registro); err != nil || registro.Comando.ID == "" {
+		escreverErroREST(w, http.StatusBadRequest, "comando_invalido", "registro certificado é obrigatório")
 		return
 	}
-	if !validarChaveIdempotencia(w, r, dados.ID) {
+	if !validarChaveIdempotencia(w, r, registro.Comando.ID) {
 		return
 	}
-	registro, err := a.estado.ledger.store.Confirmar(dados.ID)
-	if err != nil {
+	if err := a.estado.ledger.receberCertificado(registro); err != nil {
 		escreverErroREST(w, http.StatusConflict, "ledger_confirmacao_recusada", err.Error())
 		return
 	}
@@ -157,6 +170,30 @@ func (a *APIREST) saldoLedger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	escreverJSON(w, http.StatusOK, map[string]any{"carteira_id": carteira, "saldo": a.estado.ledger.store.Saldo(carteira)})
+}
+
+func (a *APIREST) acertosMensais(w http.ResponseWriter, r *http.Request) {
+	if !permitirMetodo(w, r, http.MethodGet) {
+		return
+	}
+	if a.estado.ledger == nil {
+		escreverErroREST(w, http.StatusServiceUnavailable, "ledger_indisponivel", "ledger não configurado")
+		return
+	}
+	mes := r.URL.Query().Get("month")
+	if _, err := time.Parse("2006-01", mes); err != nil {
+		escreverErroREST(w, http.StatusBadRequest, "mes_invalido", "informe month=AAAA-MM")
+		return
+	}
+	repasses := a.estado.ledger.store.Repasses(mes)
+	liquido := make(map[string]int64)
+	for _, repasse := range repasses {
+		if repasse.EmpresaPagadora != repasse.EmpresaMotorista {
+			liquido[repasse.EmpresaPagadora] -= repasse.Valor
+			liquido[repasse.EmpresaMotorista] += repasse.Valor
+		}
+	}
+	escreverJSON(w, http.StatusOK, map[string]any{"mes_utc": mes, "repasses": repasses, "saldo_a_compensar": liquido})
 }
 
 func (a *APIREST) reputacaoLedger(w http.ResponseWriter, r *http.Request) {

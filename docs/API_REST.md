@@ -207,15 +207,15 @@ Os comandos do ledger são assinados e submetidos a uma maioria simples das rép
 
 ### `POST /api/v1/ledger/prepare`
 
-Recebe um comando completo (`id`, `tipo`, `autor`, `chave_publica`, `nonce`, `criado_em`, `dados` e `assinatura`). A réplica valida a operação e bloqueia temporariamente os recursos envolvidos. Retorna `200` com status `preparada` ou `409` se assinatura, nonce, saldo, transição ou recurso forem inválidos.
+Recebe um comando completo (`id`, `tipo`, `autor`, `chave_publica`, `nonce`, `criado_em`, `dados` e `assinatura`). A réplica valida a operação e prepara os recursos. Retorna `200` com a proposta e o voto assinado sobre seu hash ou `409` se a preparação for recusada.
 
 ### `POST /api/v1/ledger/commit`
 
-```json
-{"id":"ldg-..."}
-```
+Recebe o registro completo e o mapa `votos` assinado por uma maioria de nós configurados sobre o mesmo hash. O nó verifica o certificado antes de gravar o registro e aplicar seus efeitos. A repetição do mesmo registro é idempotente.
 
-Confirma uma preparação e retorna o registro com hash e predecessores. A repetição pelo mesmo ID é idempotente.
+### `GET /api/v1/ledger/key`
+
+Fornece o ID da empresa e a chave pública usada para verificar seus votos.
 
 ### `POST /api/v1/ledger/abort`
 

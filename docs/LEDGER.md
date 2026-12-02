@@ -16,14 +16,17 @@ sequenceDiagram
     A->>A: prepare + validação
     A->>B: POST /ledger/prepare
     A-xC: indisponível
-    A->>A: commit
+    B-->>A: voto assinado
+    A->>A: grava registro com certificado 2/3
     A->>B: POST /ledger/commit
     Note over A,B: quórum 2/3 atingido
     C->>A: GET /ledger/records ao retornar
     C->>C: valida e importa registros
 ```
 
-O `prepare` bloqueia os recursos lógicos envolvidos por até 20 segundos. Se o quórum não for alcançado, as preparações aceitas são abortadas. A sincronização roda a cada dois segundos e só importa registros cuja assinatura, transição e encadeamento sejam válidos.
+O `prepare` bloqueia os recursos e produz um voto Ed25519 sobre o hash da proposta. O proponente só grava a decisão depois de reunir votos da maioria para aquele hash. Após gravar a decisão no disco, envia o certificado aos pares. Se a entrega falhar, a sincronização pode buscá-lo posteriormente. Os pares verificam certificado, comando e encadeamento antes da importação.
+
+A rede de laboratório pressupõe que os endereços configurados dos pares são confiáveis para obter suas chaves públicas iniciais. Arquivos existentes continuam legíveis localmente. Registros de versões anteriores, sem certificado, precisam estar presentes nas réplicas que vão reutilizar aqueles dados. Para uma demonstração nova, use diretórios de dados novos para iniciar as três réplicas na mesma versão.
 
 Esse protocolo tolera uma falha por indisponibilidade. Não é consenso bizantino: duas empresas maliciosas ainda poderiam formar maioria. Essa limitação é explícita no protótipo.
 
@@ -61,7 +64,8 @@ Os recursos incluem carteiras, identidades, escrows e itinerários. Uma operaç�
 | `registrar_identidade` | a própria identidade | fixa chave, perfil e empresa |
 | `emitir_creditos` | nó autorizado | credita uma recarga simulada aprovada |
 | `bloquear_escrow` | passageiro | move créditos de disponível para bloqueado |
-| `liquidar_escrow` | nó autorizado | paga todos os beneficiários atomicamente |
+| `liquidar_escrow` | nó autorizado | operação legada para escrows anteriores ao novo fluxo |
+| `concluir_carona` | motorista da carona | registra a conclusão e liquida o itinerário quando todas as caronas terminarem |
 | `cancelar_escrow` | nó autorizado | devolve e/ou retém valores |
 | `registrar_viagem` | motorista | inicia a carona e registra quem embarcou |
 | `registrar_reputacao` | participante | cria evento reputacional verificável |
@@ -81,17 +85,25 @@ Nós autorizados usam identidades `node:<empresa>`, cujas chaves ficam em `ledge
 - Cancelamento tardio devolve 80% e retém 20% por trecho.
 - Cancelamento do motorista devolve 100%.
 - Depois que um embarque é confirmado, o escrow não pode mais ser cancelado.
-- A liquidação ocorre quando cada trecho possui registro de presença assinado pelo respectivo motorista.
+- A liquidação exige presença e conclusão de cada carona do itinerário.
+- Cada réplica calcula a retenção usando a hora assinada e a primeira saída do escrow. Valores menores que uma unidade de crédito são arredondados para baixo.
+- Nesta versão, ausência confirmada cancela o escrow e devolve todo o valor, pois o enunciado não define multa por ausência e a liquidação parcial não é permitida.
+
+## Repasse e acerto mensal
+
+A conclusão final debita o escrow, credita a empresa pagadora e repassa o valor por trecho aos motoristas na mesma transição do ledger. A empresa pagadora é a empresa da reserva e cada repasse registra também a empresa do motorista. Consulte `GET /api/v1/ledger/settlements?month=AAAA-MM` em qualquer réplica. A resposta usa mês UTC e informa os repasses e o saldo líquido a compensar. Saldo negativo indica valor a pagar e positivo indica valor a receber. O endpoint gera o demonstrativo de compensação e a transferência de acerto entre empresas continua sendo operacional.
 
 ## Registro de viagem
 
-O motorista seleciona sua carona e confere individualmente os passageiros elegíveis. A lista vem dos escrows replicados, portanto funciona também quando a reserva foi coordenada por outra empresa. O comando `registrar_viagem` contém empresa, carona, motorista e as carteiras presentes.
+O passageiro consulta o código em “Minhas reservas” e o informa ao motorista no embarque. O terminal do passageiro deriva um código de 16 caracteres por reserva e carona usando a chave privada local. A reserva assinada guarda o hash do código no escrow. O motorista digita o código recebido e cada réplica confere o hash ao validar `registrar_viagem`. O código apresentado integra o registro confirmado e só vale para aquela reserva e carona. A lista de passageiros vem dos escrows replicados e funciona também com reservas coordenadas por outra empresa.
+
+Reservas confirmadas antes da implantação do código preservam o histórico registrado. Para usar a confirmação de presença em uma reserva antiga ainda ativa, cancele e faça uma nova reserva.
 
 ## Recarga da carteira
 
 O pagamento com cartão é deliberadamente simulado para a apresentação acadêmica. O cliente não coleta número, validade ou código de segurança reais. Depois da confirmação, um nó autorizado emite os tokens com `emitir_creditos`; as demais réplicas validam assinatura, carteira, valor, nonce e referência antes de formar o quórum.
 
-O ledger valida que cada passageiro possui escrow bloqueado e que o motorista é beneficiário daquele trecho. A carona só pode ser iniciada uma vez. Quando todos os trechos de um escrow possuem presença, o nó libera o pagamento de forma atômica.
+O ledger valida o escrow bloqueado e a carteira do motorista. Cada carona pode ser iniciada e concluída uma vez. O pagamento ocorre na transição que conclui a última carona com presença registrada no itinerário.
 
 ## Reputação
 
@@ -103,7 +115,7 @@ O ledger registra os participantes de cada itinerário a partir do escrow. Uma a
 4. a nota está no intervalo aceito;
 5. o evento ainda não foi registrado.
 
-O servidor também exige que o escrow esteja liquidado após os registros de embarque.
+Avaliações exigem escrow liquidado. O passageiro pode denunciar um motorista da própria reserva, identificando a ocorrência no terminal. A rede registra cancelamento tardio na reputação do passageiro. O motorista registra ausências junto com a lista de presença no início da carona.
 
 ## Persistência e auditoria
 

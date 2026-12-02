@@ -65,6 +65,10 @@ func recarregarCarteira(conexao *comum.ConexaoTCP) {
 }
 
 func avaliarMotorista(conexao *comum.ConexaoTCP) {
+	registrarOcorrencia(conexao, "avaliacao")
+}
+
+func registrarOcorrencia(conexao *comum.ConexaoTCP, tipo string) {
 	if conexao.Identidade == nil {
 		fmt.Println("Identidade criptográfica indisponível.")
 		return
@@ -75,12 +79,12 @@ func avaliarMotorista(conexao *comum.ConexaoTCP) {
 	}
 	concluidas := []comum.Reserva{}
 	for _, r := range reservas {
-		if r.Status == comum.StatusReservaConcluida {
+		if tipo == "denuncia" || r.Status == comum.StatusReservaConcluida {
 			concluidas = append(concluidas, r)
 		}
 	}
 	if len(concluidas) == 0 {
-		fmt.Println("Não há viagem concluída para avaliar.")
+		fmt.Println("Não há reserva disponível para esta ocorrência.")
 		return
 	}
 	for i, r := range concluidas {
@@ -107,11 +111,17 @@ func avaliarMotorista(conexao *comum.ConexaoTCP) {
 		fmt.Printf("%d) %s (%s)\n", i+1, t.Motorista, t.MotoristaCarteiraID)
 	}
 	alvo := entrada.Opcao("Escolha o motorista: ", len(tipos))
-	notaTexto := entrada.Texto("Nota de 1 a 5: ")
-	nota, err := strconv.Atoi(notaTexto)
-	if err != nil || nota < 1 || nota > 5 {
-		fmt.Println("Nota inválida.")
+	if alvo == 0 {
 		return
+	}
+	nota := 0
+	if tipo == "avaliacao" {
+		var err error
+		nota, err = strconv.Atoi(entrada.Texto("Nota de 1 a 5: "))
+		if err != nil || nota < 1 || nota > 5 {
+			fmt.Println("Nota inválida.")
+			return
+		}
 	}
 	descricao := entrada.Texto("Comentário: ")
 	eventoID, err := ledger.NovoID("rep")
@@ -119,7 +129,7 @@ func avaliarMotorista(conexao *comum.ConexaoTCP) {
 		fmt.Println(err)
 		return
 	}
-	cmd, err := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarReputacao, conexao.CarteiraID, conexao.NonceLedger+1, ledger.DadosReputacao{EventoID: eventoID, ItinerarioID: reserva.Itinerario.ID, AlvoID: tipos[alvo-1].MotoristaCarteiraID, Tipo: "avaliacao", Nota: nota, Descricao: descricao}, conexao.Identidade.Chaves)
+	cmd, err := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarReputacao, conexao.CarteiraID, conexao.NonceLedger+1, ledger.DadosReputacao{EventoID: eventoID, ItinerarioID: reserva.Itinerario.ID, AlvoID: tipos[alvo-1].MotoristaCarteiraID, Tipo: tipo, Nota: nota, Descricao: descricao}, conexao.Identidade.Chaves)
 	if err != nil {
 		fmt.Println(err)
 		return

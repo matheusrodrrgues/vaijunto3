@@ -121,7 +121,7 @@ func (e *Estado) Login(login, senha string) (comum.LoginResposta, error) { // Re
 	if e.ledger != nil && u.CarteiraID != "" {
 		nonce = e.ledger.store.Nonce(u.CarteiraID)
 	}
-	return comum.LoginResposta{Token: token, Nome: u.Nome, Perfil: u.Perfil, Usuario: u.Login, CarteiraID: u.CarteiraID, ChavePublica: u.ChavePublica, NonceLedger: nonce}, nil
+	return comum.LoginResposta{EmpresaID: e.empresaID, Token: token, Nome: u.Nome, Perfil: u.Perfil, Usuario: u.Login, CarteiraID: u.CarteiraID, ChavePublica: u.ChavePublica, NonceLedger: nonce}, nil
 }
 
 func senhaConfere(hash, senha string) bool {

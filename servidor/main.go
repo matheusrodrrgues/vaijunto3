@@ -30,12 +30,12 @@ func main() { // Função principal do servidor
 	if err != nil {
 		log.Fatal("Não foi possível carregar os dados: ", err)
 	}
-	estado.ConfigurarBuscaDistribuida(configuracao.Pares, configuracao.TimeoutREST) // Configura a busca distribuída com os pares e o tempo limite
 	ledgerDistribuido, err := NovoLedgerDistribuido(configuracao)
 	if err != nil {
 		log.Fatal("Não foi possível validar ou abrir a réplica do ledger: ", err)
 	}
 	estado.ledger = ledgerDistribuido
+	estado.ConfigurarBuscaDistribuida(configuracao.Pares, configuracao.TimeoutREST)
 
 	listenerTCP, err := net.Listen("tcp", configuracao.EnderecoTCP) // Inicia o listener TCP para aceitar conexões de clientes
 	if err != nil {

@@ -68,13 +68,14 @@ func (e *Estado) confirmarReservaLocal(token, itinerarioID string, comando ledge
 
 	e.proximaReserva++
 	reserva := &comum.Reserva{
-		ID:             fmt.Sprintf("RES-%03d", e.proximaReserva),
-		Passageiro:     u.Login,
-		NomePassageiro: u.Nome,
-		Status:         comum.StatusReservaConfirmada,
-		CriadaEm:       time.Now(),
-		Itinerario:     pendente.Itinerario,
-		EscrowID:       escrowID,
+		ID:                fmt.Sprintf("RES-%03d", e.proximaReserva),
+		Passageiro:        u.Login,
+		NomePassageiro:    u.Nome,
+		Status:            comum.StatusReservaConfirmada,
+		CriadaEm:          time.Now(),
+		Itinerario:        pendente.Itinerario,
+		EscrowID:          escrowID,
+		ComCodigoEmbarque: escrowID != "",
 	}
 	pendente.Usado = true
 	e.reservas[reserva.ID] = reserva
@@ -131,8 +132,13 @@ func (e *Estado) atualizarReservasLiquidadasSemLock() bool {
 		if reserva.Status != comum.StatusReservaConfirmada || reserva.EscrowID == "" {
 			continue
 		}
-		if esc, ok := e.ledger.store.Escrow(reserva.EscrowID); ok && esc.Status == ledger.EscrowLiquidado {
+		esc, ok := e.ledger.store.Escrow(reserva.EscrowID)
+		if ok && esc.Status == ledger.EscrowLiquidado {
 			reserva.Status = comum.StatusReservaConcluida
+			atualizou = true
+		}
+		if ok && esc.Status == ledger.EscrowCancelado && esc.MotivoFinalizacao == "ausencia_embarque" {
+			reserva.Status = comum.StatusReservaAusencia
 			atualizou = true
 		}
 	}

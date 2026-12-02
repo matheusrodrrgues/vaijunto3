@@ -33,9 +33,10 @@ func confirmarReserva(conexao *comum.ConexaoTCP, itinerario comum.Itinerario) {
 			fmt.Printf("O motorista %s ainda não possui carteira no ledger.\n", trecho.Motorista)
 			return
 		}
-		beneficiarios = append(beneficiarios, ledger.Beneficiario{CarteiraID: trecho.MotoristaCarteiraID, Valor: int64(trecho.PrecoCentavos), EmpresaID: trecho.EmpresaID, TrechoID: fmt.Sprintf("%s/%d", trecho.CaronaID, trecho.Indice)})
+		codigo := ledger.CodigoEmbarque(conexao.Identidade.Chaves, escrowID, trecho.EmpresaID, trecho.CaronaID)
+		beneficiarios = append(beneficiarios, ledger.Beneficiario{CarteiraID: trecho.MotoristaCarteiraID, Valor: int64(trecho.PrecoCentavos), EmpresaID: trecho.EmpresaID, TrechoID: fmt.Sprintf("%s/%d", trecho.CaronaID, trecho.Indice), HashEmbarque: ledger.HashCodigoEmbarque(codigo)})
 	}
-	comando, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, conexao.CarteiraID, conexao.NonceLedger+1, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: itinerario.ID, PassageiroID: conexao.CarteiraID, Beneficiarios: beneficiarios}, conexao.Identidade.Chaves)
+	comando, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, conexao.CarteiraID, conexao.NonceLedger+1, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: itinerario.ID, PassageiroID: conexao.CarteiraID, Beneficiarios: beneficiarios, EmpresaPagadora: conexao.EmpresaID, PrimeiraSaida: &itinerario.Trechos[0].Saida}, conexao.Identidade.Chaves)
 	if err != nil {
 		fmt.Println("Não foi possível assinar o pagamento:", err)
 		return
@@ -55,6 +56,7 @@ func confirmarReserva(conexao *comum.ConexaoTCP, itinerario comum.Itinerario) {
 		reserva.Itinerario.Origem, reserva.Itinerario.Destino,
 		terminal.FormatarData(reserva.Itinerario.Data), terminal.FormatarDinheiro(reserva.Itinerario.PrecoCentavos))
 	fmt.Printf("Vagas restantes: %d\n", reserva.Itinerario.Vagas)
+	fmt.Println("Veja seus códigos de embarque em Minhas reservas.")
 }
 
 func listarReservas(conexao *comum.ConexaoTCP) {
@@ -72,10 +74,17 @@ func listarReservas(conexao *comum.ConexaoTCP) {
 
 	for i, reserva := range reservas {
 		mostrarReserva(i+1, reserva)
+		caronasExibidas := make(map[[2]string]bool)
 		for _, trecho := range reserva.Itinerario.Trechos {
 			fmt.Printf("     %s -> %s | %s às %s | %s\n",
 				trecho.Origem, trecho.Destino, trecho.Saida.Format("02/01/2006"),
 				trecho.Saida.Format("15:04"), trecho.CaronaID)
+			carona := [2]string{trecho.EmpresaID, trecho.CaronaID}
+			if reserva.Status == comum.StatusReservaConfirmada && reserva.ComCodigoEmbarque && conexao.Identidade != nil && !caronasExibidas[carona] {
+				codigo := ledger.CodigoEmbarque(conexao.Identidade.Chaves, reserva.EscrowID, trecho.EmpresaID, trecho.CaronaID)
+				fmt.Printf("     Código de embarque (%s): %s-%s-%s-%s\n", trecho.EmpresaID, codigo[:4], codigo[4:8], codigo[8:12], codigo[12:])
+				caronasExibidas[carona] = true
+			}
 		}
 	}
 }

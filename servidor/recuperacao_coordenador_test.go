@@ -11,7 +11,73 @@ import (
 	"time"
 
 	"vaijunto/comum"
+	"vaijunto/ledger"
 )
+
+func TestRecuperacaoEstornaEscrowQuandoParticipanteAborta(t *testing.T) {
+	dir := t.TempDir()
+	usuarios, arquivoEstado := filepath.Join(dir, "usuarios.json"), filepath.Join(dir, "estado.json")
+	cfg := ConfiguracaoServidor{EmpresaID: "empresa-a", TimeoutREST: time.Second,
+		ArquivoLedger: filepath.Join(dir, "ledger.json"), ArquivoChaveNo: filepath.Join(dir, "no.json")}
+	estado, err := NovoEstadoEmpresaComArquivos("empresa-a", "A", usuarios, arquivoEstado)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ld, err := NovoLedgerDistribuido(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	estado.ledger = ld
+	ld.garantirIdentidadeNo()
+	cadastrar := func(usuario, perfil string) comum.IdentidadeCliente {
+		t.Helper()
+		identidade, comando, err := comum.NovaIdentidadeCliente(usuario, perfil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := estado.Cadastrar(comum.CadastroDados{Nome: usuario, Usuario: usuario, Senha: "1234", Perfil: perfil, Identidade: comando}); err != nil {
+			t.Fatal(err)
+		}
+		return identidade
+	}
+	pass := cadastrar("pass-rec", comum.PerfilPassageiro)
+	mot := cadastrar("mot-rec", comum.PerfilMotorista)
+	if _, err := ld.SubmeterDoNo(ledger.OperacaoEmitirCreditos, ledger.DadosEmitirCreditos{CarteiraID: pass.CarteiraID, Valor: 2000, Referencia: "rec-estorno"}); err != nil {
+		t.Fatal(err)
+	}
+	const tx, esc, iti = "tx-estorno", "esc-estorno", "iti-estorno"
+	estado.transacoes[tx] = &transacaoParticipante{ID: tx, CoordenadorID: "empresa-a", Status: comum.StatusTransacaoAbortada}
+	if _, err := estado.registrarDecisaoCommit(tx, iti, "pass-rec", "pass-rec", esc, comum.Itinerario{ID: iti}, []participanteReserva{{empresaID: "empresa-a", local: true}}); err != nil {
+		t.Fatal(err)
+	}
+	saida := time.Now().Add(time.Hour)
+	cmd, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, pass.CarteiraID, 2,
+		ledger.DadosBloquearEscrow{EscrowID: esc, ItinerarioID: iti, PassageiroID: pass.CarteiraID, EmpresaPagadora: "empresa-a", PrimeiraSaida: &saida,
+			Beneficiarios: []ledger.Beneficiario{{CarteiraID: mot.CarteiraID, EmpresaID: "empresa-a", TrechoID: "CAR-1/0", Valor: 1500}}}, pass.Chaves)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ld.Submeter(cmd); err != nil {
+		t.Fatal(err)
+	}
+
+	reiniciado, err := NovoEstadoEmpresaComArquivos("empresa-a", "A", usuarios, arquivoEstado)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reiniciado.ledger, err = NovoLedgerDistribuido(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reiniciado.recuperarCoordenacoesPendentes()
+	reiniciado.recuperarCoordenacoesPendentes()
+	if got := reiniciado.coordenacoes[tx].Status; got != statusCoordenacaoAbortada {
+		t.Fatalf("coordenação deveria estar abortada, está %s", got)
+	}
+	if saldo := reiniciado.ledger.store.Saldo(pass.CarteiraID); saldo.Disponivel != 2000 || saldo.Bloqueado != 0 {
+		t.Fatalf("créditos não foram estornados: %+v", saldo)
+	}
+}
 
 func TestCoordenadorRetomaCommitDepoisDeReiniciar(t *testing.T) {
 	diretorio := t.TempDir()

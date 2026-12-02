@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"vaijunto/comum"
 	"vaijunto/ledger"
@@ -30,6 +29,9 @@ func (e *Estado) validarComandoEscrowSemLock(u usuario, itinerario comum.Itinera
 	if dados.PassageiroID != u.CarteiraID || dados.ItinerarioID != itinerario.ID || dados.EscrowID == "" {
 		return "", errors.New("escrow não corresponde ao itinerário e ao passageiro")
 	}
+	if len(itinerario.Trechos) == 0 || dados.PrimeiraSaida == nil || !dados.PrimeiraSaida.Equal(itinerario.Trechos[0].Saida) || dados.EmpresaPagadora != e.empresaID {
+		return "", errors.New("empresa pagadora ou primeira saída diverge da reserva")
+	}
 	if len(dados.Beneficiarios) != len(itinerario.Trechos) {
 		return "", errors.New("escrow não contém todos os trechos")
 	}
@@ -38,16 +40,23 @@ func (e *Estado) validarComandoEscrowSemLock(u usuario, itinerario comum.Itinera
 		if t.MotoristaCarteiraID == "" {
 			return "", fmt.Errorf("motorista %s não possui carteira registrada", t.Motorista)
 		}
-		chave := fmt.Sprintf("%s|%s/%d", t.MotoristaCarteiraID, t.CaronaID, t.Indice)
+		chave := fmt.Sprintf("%s|%s|%s/%d", t.EmpresaID, t.MotoristaCarteiraID, t.CaronaID, t.Indice)
 		esperados[chave] += int64(t.PrecoCentavos)
 	}
+	hashesPorCarona := make(map[[2]string]string)
 	for _, b := range dados.Beneficiarios {
-		chave := fmt.Sprintf("%s|%s", b.CarteiraID, b.TrechoID)
+		chave := fmt.Sprintf("%s|%s|%s", b.EmpresaID, b.CarteiraID, b.TrechoID)
 		valor, ok := esperados[chave]
 		if !ok || valor != b.Valor {
 			return "", errors.New("beneficiários ou valores do escrow divergem do itinerário")
 		}
 		delete(esperados, chave)
+		caronaID, _, _ := strings.Cut(b.TrechoID, "/")
+		carona := [2]string{b.EmpresaID, caronaID}
+		if anterior := hashesPorCarona[carona]; !ledger.HashEmbarqueValido(b.HashEmbarque) || (anterior != "" && anterior != b.HashEmbarque) {
+			return "", errors.New("a reserva exige um código de embarque por carona")
+		}
+		hashesPorCarona[carona] = b.HashEmbarque
 	}
 	if len(esperados) != 0 {
 		return "", errors.New("escrow omitiu trecho do itinerário")
@@ -68,19 +77,18 @@ func (e *Estado) validarEConfirmarEscrowSemLock(u usuario, itinerario comum.Itin
 	return id, nil
 }
 
-func (e *Estado) cancelarEscrowPeloNo(escrowID string, devolucao int64, retencoes []ledger.Beneficiario, motivo string) error {
+func (e *Estado) cancelarEscrowPeloNo(escrowID string, motivo string) error {
 	if e.ledger == nil || escrowID == "" {
 		return nil
 	}
-	_, err := e.ledger.SubmeterDoNo(ledger.OperacaoCancelarEscrow, ledger.DadosCancelarEscrow{EscrowID: escrowID, Devolucao: devolucao, Retencoes: retencoes, Motivo: motivo})
-	return err
+	return e.cancelarPelaRede(escrowID, "integral", motivo)
 }
 
-func (e *Estado) liquidarEscrowPeloNo(escrowID string) error {
-	if e.ledger == nil || escrowID == "" {
+func (e *Estado) cancelarPelaRede(escrowID, modalidade, motivo string) error {
+	if escrow, ok := e.ledger.store.Escrow(escrowID); ok && escrow.Status == ledger.EscrowCancelado {
 		return nil
 	}
-	_, err := e.ledger.SubmeterDoNo(ledger.OperacaoLiquidarEscrow, ledger.DadosLiquidarEscrow{EscrowID: escrowID})
+	_, err := e.ledger.SubmeterDoNo(ledger.OperacaoCancelarEscrow, ledger.DadosCancelarEscrow{EscrowID: escrowID, Modalidade: modalidade, Motivo: motivo})
 	return err
 }
 
@@ -156,7 +164,12 @@ func (e *Estado) RegistrarAvaliacao(token string, dados comum.AvaliacaoDados) er
 			_ = e.salvarEstadoSemLock()
 		}
 	}
-	if reserva.Status != comum.StatusReservaConcluida {
+	evento, err := ledger.DecodificarDados[ledger.DadosReputacao](dados.Evento)
+	if err != nil || (evento.Tipo != "avaliacao" && evento.Tipo != "denuncia") {
+		e.mutex.Unlock()
+		return errors.New("ocorrência inválida")
+	}
+	if evento.Tipo == "avaliacao" && reserva.Status != comum.StatusReservaConcluida {
 		e.mutex.Unlock()
 		return errors.New("a viagem precisa estar concluída antes da avaliação")
 	}
@@ -169,10 +182,6 @@ func (e *Estado) RegistrarAvaliacao(token string, dados comum.AvaliacaoDados) er
 	}
 	if dados.Evento.Autor != carteira || dados.Evento.ChavePublica != chave || dados.Evento.Tipo != ledger.OperacaoRegistrarReputacao {
 		return errors.New("avaliação não pertence ao passageiro autenticado")
-	}
-	evento, err := ledger.DecodificarDados[ledger.DadosReputacao](dados.Evento)
-	if err != nil {
-		return err
 	}
 	if evento.ItinerarioID != itinerarioID {
 		return errors.New("avaliação não corresponde à reserva")
@@ -201,33 +210,12 @@ func (e *Estado) aplicarRegraCancelamento(reserva *comum.Reserva) error {
 	if e.ledger == nil || reserva.EscrowID == "" {
 		return nil
 	}
-	escrow, ok := e.ledger.store.Escrow(reserva.EscrowID)
-	if !ok {
-		return errors.New("escrow da reserva não foi encontrado")
-	}
-	antecedencia := time.Until(reserva.Itinerario.Trechos[0].Saida)
-	retencoes := []ledger.Beneficiario{}
-	devolucao := escrow.ValorTotal
-	motivo := "cancelamento dentro do prazo: devolução integral"
-	if antecedencia < 24*time.Hour {
-		devolucao = 0
-		motivo = "cancelamento tardio: retenção de 20% por trecho"
-		for _, b := range escrow.Beneficiarios {
-			retido := b.Valor * 20 / 100
-			retencoes = append(retencoes, ledger.Beneficiario{CarteiraID: b.CarteiraID, Valor: retido, EmpresaID: b.EmpresaID, TrechoID: b.TrechoID})
-			devolucao += b.Valor - retido
-		}
-	}
-	return e.cancelarEscrowPeloNo(reserva.EscrowID, devolucao, retencoes, motivo)
+	return e.cancelarPelaRede(reserva.EscrowID, "passageiro", "cancelamento solicitado pelo passageiro")
 }
 
 func (e *Estado) devolverEscrowIntegral(reserva *comum.Reserva, motivo string) error {
 	if e.ledger == nil || reserva.EscrowID == "" {
 		return nil
 	}
-	escrow, ok := e.ledger.store.Escrow(reserva.EscrowID)
-	if !ok {
-		return errors.New("escrow da reserva não foi encontrado")
-	}
-	return e.cancelarEscrowPeloNo(reserva.EscrowID, escrow.ValorTotal, nil, motivo)
+	return e.cancelarEscrowPeloNo(reserva.EscrowID, motivo)
 }

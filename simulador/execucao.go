@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 type resultadoOperacao struct {
 	Empresa   string
+	Usuario   string
 	Categoria string
 	Duracao   time.Duration
 	Parcial   bool
@@ -142,7 +142,11 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 	defer conexao.Fechar()
 	_ = conexao.DefinirPrazo(time.Now().Add(15 * time.Second))
 
-	usuarioSim := fmt.Sprintf("sim-%s-%d-%d", alvo.ID, os.Getpid(), numero)
+	usuarioSim, err := ledger.NovoID("sim-" + config.usuario + "-" + alvo.ID)
+	if err != nil {
+		resultado.Categoria, resultado.Erro = "erro_identidade", err.Error()
+		return resultado
+	}
 	identidade, cmdIdentidade, err := comum.NovaIdentidadeCliente(usuarioSim, comum.PerfilPassageiro)
 	if err != nil {
 		resultado.Categoria, resultado.Erro = "erro_identidade", err.Error()
@@ -169,7 +173,7 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 	conexao.Token = login.Token
 	conexao.CarteiraID = login.CarteiraID
 	conexao.NonceLedger = login.NonceLedger
-	referenciaRecarga := fmt.Sprintf("rec-sim-%s-%d-%d", alvo.ID, os.Getpid(), numero)
+	referenciaRecarga := "rec-" + usuarioSim
 	resposta, err = conexao.Enviar(comum.AcaoRecarregarCarteira, comum.RecargaDados{Referencia: referenciaRecarga, ValorCentavos: 1_000_000, MetodoSimulado: "cartao_simulado"})
 	if err != nil || !resposta.Sucesso {
 		resultado.Categoria, resultado.Erro = "erro_recarga", mensagemResposta(resposta, err)
@@ -198,24 +202,26 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 		return resultado
 	}
 	escolhida := busca.Itinerarios[numero%len(busca.Itinerarios)]
+	escrowID, err := ledger.NovoID("esc-sim")
+	if err != nil {
+		resultado.Categoria, resultado.Erro = "erro_escrow", err.Error()
+		return resultado
+	}
 	beneficiarios := make([]ledger.Beneficiario, 0, len(escolhida.Trechos))
 	for _, trecho := range escolhida.Trechos {
 		if trecho.MotoristaCarteiraID == "" {
 			resultado.Categoria, resultado.Erro = "motorista_sem_carteira", trecho.Motorista
 			return resultado
 		}
-		beneficiarios = append(beneficiarios, ledger.Beneficiario{CarteiraID: trecho.MotoristaCarteiraID, Valor: int64(trecho.PrecoCentavos), EmpresaID: trecho.EmpresaID, TrechoID: fmt.Sprintf("%s/%d", trecho.CaronaID, trecho.Indice)})
+		codigo := ledger.CodigoEmbarque(identidade.Chaves, escrowID, trecho.EmpresaID, trecho.CaronaID)
+		beneficiarios = append(beneficiarios, ledger.Beneficiario{CarteiraID: trecho.MotoristaCarteiraID, Valor: int64(trecho.PrecoCentavos), EmpresaID: trecho.EmpresaID, TrechoID: fmt.Sprintf("%s/%d", trecho.CaronaID, trecho.Indice), HashEmbarque: ledger.HashCodigoEmbarque(codigo)})
 	}
-	escrowID, err := ledger.NovoID("esc-sim")
-	if err != nil {
-		resultado.Categoria, resultado.Erro = "erro_escrow", err.Error()
-		return resultado
-	}
-	cmdEscrow, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, login.CarteiraID, login.NonceLedger+1, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: escolhida.ID, PassageiroID: login.CarteiraID, Beneficiarios: beneficiarios}, identidade.Chaves)
+	cmdEscrow, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, login.CarteiraID, login.NonceLedger+1, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: escolhida.ID, PassageiroID: login.CarteiraID, Beneficiarios: beneficiarios, EmpresaPagadora: login.EmpresaID, PrimeiraSaida: &escolhida.Trechos[0].Saida}, identidade.Chaves)
 	if err != nil {
 		resultado.Categoria, resultado.Erro = "erro_assinatura", err.Error()
 		return resultado
 	}
+	resultado.Usuario = usuarioSim
 	resposta, err = conexao.Enviar(comum.AcaoConfirmarReserva, comum.ConfirmarReservaDados{ID: escolhida.ID, Escrow: cmdEscrow})
 	if err != nil || !resposta.Sucesso {
 		resultado.Categoria, resultado.Erro = "reserva_recusada", mensagemResposta(resposta, err)
@@ -280,8 +286,13 @@ func verificarResultado(config configuracao, alvos []empresaAlvo, relatorio *Rel
 	for _, alvo := range alvos {
 		porID[alvo.ID] = alvo
 	}
-	relatorio.reservasConfirmadas = coletarReservasFinais(config, alvos, relatorio)
+	relatorio.reservasConfirmadas = coletarReservasFinais(config, porID, relatorio)
 	relatorio.ReservasConfirmadasFinais = len(relatorio.reservasConfirmadas)
+	if len(relatorio.tentativasReserva) == 0 {
+		relatorio.Inconsistencias = append(relatorio.Inconsistencias, "nenhuma tentativa de reserva chegou à etapa de confirmação")
+	} else if config.servicoFalha == "" && relatorio.ReservasConfirmadasFinais == 0 {
+		relatorio.Inconsistencias = append(relatorio.Inconsistencias, "a carga sem falha não confirmou nenhuma reserva")
+	}
 	ocupacao := make(map[string]int)
 	for _, reserva := range relatorio.reservasConfirmadas {
 		for _, trecho := range reserva.Itinerario.Trechos {
@@ -314,9 +325,10 @@ func verificarResultado(config configuracao, alvos []empresaAlvo, relatorio *Rel
 	relatorio.Aprovado = len(relatorio.Inconsistencias) == 0
 }
 
-func coletarReservasFinais(config configuracao, alvos []empresaAlvo, relatorio *Relatorio) []comum.Reserva {
+func coletarReservasFinais(config configuracao, alvos map[string]empresaAlvo, relatorio *Relatorio) []comum.Reserva {
 	reservas := make([]comum.Reserva, 0)
-	for _, alvo := range alvos {
+	for _, tentativa := range relatorio.tentativasReserva {
+		alvo := alvos[tentativa.Empresa]
 		conexao, err := comum.Conectar(alvo.TCP)
 		if err != nil {
 			relatorio.Inconsistencias = append(relatorio.Inconsistencias,
@@ -324,7 +336,7 @@ func coletarReservasFinais(config configuracao, alvos []empresaAlvo, relatorio *
 			continue
 		}
 		_ = conexao.DefinirPrazo(time.Now().Add(10 * time.Second))
-		resposta, err := conexao.Enviar(comum.AcaoLogin, comum.LoginDados{Usuario: config.usuario, Senha: config.senha})
+		resposta, err := conexao.Enviar(comum.AcaoLogin, comum.LoginDados{Usuario: tentativa.Usuario, Senha: config.senha})
 		if err != nil || !resposta.Sucesso {
 			conexao.Fechar()
 			relatorio.Inconsistencias = append(relatorio.Inconsistencias, "login de auditoria falhou em "+alvo.ID)
@@ -348,10 +360,15 @@ func coletarReservasFinais(config configuracao, alvos []empresaAlvo, relatorio *
 			relatorio.Inconsistencias = append(relatorio.Inconsistencias, "listagem de reservas inválida em "+alvo.ID)
 			continue
 		}
+		confirmada := false
 		for _, reserva := range lista {
 			if reserva.Status == comum.StatusReservaConfirmada {
 				reservas = append(reservas, reserva)
+				confirmada = confirmada || (tentativa.Reserva != nil && tentativa.Reserva.ID == reserva.ID)
 			}
+		}
+		if tentativa.Reserva != nil && !confirmada {
+			relatorio.Inconsistencias = append(relatorio.Inconsistencias, fmt.Sprintf("reserva %s confirmada por %s não apareceu na auditoria", tentativa.Reserva.ID, alvo.ID))
 		}
 	}
 	return reservas

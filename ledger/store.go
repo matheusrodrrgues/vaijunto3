@@ -32,6 +32,7 @@ type Store struct {
 	escrows     map[string]Escrow
 	viagens     map[string]EventoViagem
 	reputacao   []EventoReputacao
+	repasses    []Repasse
 	registros   map[string]Registro
 	ordem       []string
 	nonces      map[string]uint64
@@ -44,6 +45,9 @@ type Store struct {
 func Abrir(caminho string, emissores map[string]string) (*Store, error) {
 	s := novoStore(caminho, emissores)
 	brutos, err := os.ReadFile(caminho)
+	if caminho != "" && os.IsNotExist(err) {
+		brutos, err = os.ReadFile(caminho + ".bak")
+	}
 	if os.IsNotExist(err) {
 		return s, nil
 	}
@@ -82,7 +86,10 @@ func novoStore(caminho string, emissores map[string]string) *Store {
 func (s *Store) Preparar(c Comando, duracao time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.registros[c.ID]; ok {
+	if existente, ok := s.registros[c.ID]; ok {
+		if string(existente.Comando.bytesAssinatura()) != string(c.bytesAssinatura()) || existente.Comando.Assinatura != c.Assinatura {
+			return errors.New("ID já confirmado com outro comando")
+		}
 		return nil
 	}
 	if existente, ok := s.pendentes[c.ID]; ok {
@@ -111,7 +118,32 @@ func (s *Store) Preparar(c Comando, duracao time.Duration) error {
 	for _, recurso := range recursos {
 		s.bloqueios[recurso] = c.ID
 	}
-	return s.salvarSemLock()
+	if err := s.salvarSemLock(); err != nil {
+		s.liberarPendenciaSemLock(c.ID)
+		return err
+	}
+	return nil
+}
+
+// Proposta expõe o hash que o nó aceita para a preparação, sem aplicar efeitos.
+func (s *Store) Proposta(id string) (Registro, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if r, ok := s.registros[id]; ok {
+		return r, nil
+	}
+	p, ok := s.pendentes[id]
+	if !ok {
+		return Registro{}, errors.New("comando não foi preparado neste nó")
+	}
+	if err := s.validarComandoSemLock(p.Comando); err != nil {
+		return Registro{}, err
+	}
+	anteriores := make(map[string]string, len(p.Recursos))
+	for _, recurso := range p.Recursos {
+		anteriores[recurso] = s.cabecas[recurso]
+	}
+	return Registro{Comando: p.Comando, Anteriores: anteriores, Hash: calcularHashRegistro(p.Comando, anteriores), ConfirmadoEm: p.Comando.CriadoEm}, nil
 }
 
 func (s *Store) Confirmar(id string) (Registro, error) {
@@ -162,31 +194,52 @@ func (s *Store) Importar(r Registro) error {
 		}
 		return nil
 	}
-	if err := s.aplicarRegistroSemLock(r, true); err != nil {
-		return err
-	}
-	s.liberarPendenciaSemLock(r.Comando.ID)
-	return s.salvarSemLock()
-}
-
-func (s *Store) aplicarRegistroSemLock(r Registro, verificarHash bool) error {
-	if err := s.validarComandoSemLock(r.Comando); err != nil {
-		return err
-	}
-	recursos, err := s.recursosDoComandoSemLock(r.Comando)
+	recursos, err := s.validarRegistroSemLock(r, true)
 	if err != nil {
 		return err
 	}
+	snap := s.snapshotSemLock(r.Comando.ID)
+	snap.Registros = append(snap.Registros, r)
+	if err := s.salvarSnapshot(snap); err != nil {
+		return err
+	}
+	if err := s.aplicarValidadoSemLock(r, recursos); err != nil {
+		return err
+	}
+	s.liberarPendenciaSemLock(r.Comando.ID)
+	return nil
+}
+
+func (s *Store) aplicarRegistroSemLock(r Registro, verificarHash bool) error {
+	recursos, err := s.validarRegistroSemLock(r, verificarHash)
+	if err != nil {
+		return err
+	}
+	return s.aplicarValidadoSemLock(r, recursos)
+}
+
+func (s *Store) validarRegistroSemLock(r Registro, verificarHash bool) ([]string, error) {
+	if err := s.validarComandoSemLock(r.Comando); err != nil {
+		return nil, err
+	}
+	recursos, err := s.recursosDoComandoSemLock(r.Comando)
+	if err != nil {
+		return nil, err
+	}
 	if verificarHash {
 		if r.Hash != calcularHashRegistro(r.Comando, r.Anteriores) {
-			return errors.New("hash do registro é inválido")
+			return nil, errors.New("hash do registro é inválido")
 		}
 		for _, recurso := range recursos {
 			if r.Anteriores[recurso] != s.cabecas[recurso] {
-				return fmt.Errorf("encadeamento inválido no recurso %s", recurso)
+				return nil, fmt.Errorf("encadeamento inválido no recurso %s", recurso)
 			}
 		}
 	}
+	return recursos, nil
+}
+
+func (s *Store) aplicarValidadoSemLock(r Registro, recursos []string) error {
 	if err := s.executarSemLock(r.Comando); err != nil {
 		return err
 	}
@@ -278,6 +331,11 @@ func (s *Store) validarComandoSemLock(c Comando) error {
 		}
 		total := int64(0)
 		for _, b := range d.Beneficiarios {
+			if d.PrimeiraSaida != nil {
+				if _, iniciada := s.viagens[b.EmpresaID+"/"+caronaDoTrecho(b.TrechoID)]; iniciada {
+					return errors.New("uma das caronas já foi iniciada")
+				}
+			}
 			if b.Valor <= 0 {
 				return errors.New("pagamento de trecho deve ser positivo")
 			}
@@ -304,6 +362,9 @@ func (s *Store) validarComandoSemLock(c Comando) error {
 		if !ok || esc.Status != EscrowBloqueado {
 			return errors.New("escrow não está bloqueado")
 		}
+		if esc.PrimeiraSaida != nil {
+			return errors.New("a liquidação ocorre com a conclusão de todas as caronas")
+		}
 	case OperacaoCancelarEscrow:
 		d, err := DecodificarDados[DadosCancelarEscrow](c)
 		if err != nil {
@@ -321,8 +382,21 @@ func (s *Store) validarComandoSemLock(c Comando) error {
 				return errors.New("cancelamento não autorizado")
 			}
 		}
+		if d.Modalidade != "" && d.Modalidade != "passageiro" && d.Modalidade != "integral" {
+			return errors.New("modalidade de cancelamento inválida")
+		}
+		if esc.PrimeiraSaida != nil && d.Modalidade == "" {
+			return errors.New("a rede deve calcular o cancelamento")
+		}
+		if esc.EmpresaPagadora != "" && c.Autor != "node:"+esc.EmpresaPagadora {
+			return errors.New("cancelamento exige a assinatura da empresa responsável pela reserva")
+		}
+		if d.Modalidade == "integral" && !s.noAutorizadoSemLock(c.Autor, c.ChavePublica) {
+			return errors.New("estorno integral exige nó autorizado")
+		}
+		devolucao, retencoes, _ := cancelamento(esc, d, c.CriadoEm)
 		retido := int64(0)
-		for _, retencao := range d.Retencoes {
+		for _, retencao := range retencoes {
 			if retencao.Valor <= 0 {
 				return errors.New("retenção deve ser positiva")
 			}
@@ -331,7 +405,7 @@ func (s *Store) validarComandoSemLock(c Comando) error {
 			}
 			retido += retencao.Valor
 		}
-		if d.Devolucao < 0 || d.Devolucao+retido != esc.ValorTotal {
+		if devolucao < 0 || devolucao+retido != esc.ValorTotal {
 			return errors.New("devolução e retenção não fecham o valor do escrow")
 		}
 	case OperacaoRegistrarViagem:
@@ -342,7 +416,7 @@ func (s *Store) validarComandoSemLock(c Comando) error {
 		if d.ViagemID == "" || d.EmpresaID == "" || d.CaronaID == "" {
 			return errors.New("identificação da viagem é obrigatória")
 		}
-		if len(d.Participacoes) == 0 {
+		if len(d.Participacoes) == 0 && len(d.Ausentes) == 0 {
 			return errors.New("a viagem precisa registrar ao menos um passageiro presente")
 		}
 		identidade, ok := s.identidades[c.Autor]
@@ -367,6 +441,21 @@ func (s *Store) validarComandoSemLock(c Comando) error {
 			if !motoristaAtendeCarona(esc, c.Autor, d.EmpresaID, d.CaronaID) {
 				return errors.New("motorista não participa do itinerário informado")
 			}
+			for _, b := range esc.Beneficiarios {
+				if b.EmpresaID == d.EmpresaID && caronaDoTrecho(b.TrechoID) == d.CaronaID && b.CarteiraID == c.Autor && b.HashEmbarque != "" && HashCodigoEmbarque(p.CodigoEmbarque) != b.HashEmbarque {
+					return errors.New("código de embarque inválido")
+				}
+			}
+		}
+		return s.validarAusencias(c, d)
+	case OperacaoConcluirCarona:
+		d, err := DecodificarDados[DadosConcluirCarona](c)
+		if err != nil {
+			return err
+		}
+		v, ok := s.viagens[d.EmpresaID+"/"+d.CaronaID]
+		if !ok || v.MotoristaID != c.Autor || v.ConcluidaEm != nil || c.CriadoEm.Before(v.IniciadaEm) {
+			return errors.New("somente o motorista pode concluir uma carona iniciada")
 		}
 	case OperacaoRegistrarReputacao:
 		d, err := DecodificarDados[DadosReputacao](c)
@@ -385,6 +474,7 @@ func (s *Store) validarComandoSemLock(c Comando) error {
 		if !s.participouItinerarioSemLock(c.Autor, d.AlvoID, d.ItinerarioID) {
 			return errors.New("autor e alvo não participaram do itinerário informado")
 		}
+		return s.validarReputacao(c, d)
 	default:
 		return errors.New("tipo de operação desconhecido")
 	}
@@ -429,6 +519,9 @@ func (s *Store) recursosDoComandoSemLock(c Comando) ([]string, error) {
 		add("carteira:" + d.PassageiroID)
 		for _, b := range d.Beneficiarios {
 			add("carteira:" + b.CarteiraID)
+			if d.PrimeiraSaida != nil {
+				add("viagem:" + b.EmpresaID + "/" + caronaDoTrecho(b.TrechoID))
+			}
 		}
 	case OperacaoLiquidarEscrow:
 		d, e := DecodificarDados[DadosLiquidarEscrow](c)
@@ -451,7 +544,12 @@ func (s *Store) recursosDoComandoSemLock(c Comando) ([]string, error) {
 		if esc, ok := s.escrows[d.EscrowID]; ok {
 			add("carteira:" + esc.PassageiroID)
 		}
-		for _, retencao := range d.Retencoes {
+		esc := s.escrows[d.EscrowID]
+		_, retencoes, tardio := cancelamento(esc, d, c.CriadoEm)
+		if tardio {
+			add("reputacao:" + esc.PassageiroID)
+		}
+		for _, retencao := range retencoes {
 			add("carteira:" + retencao.CarteiraID)
 		}
 	case OperacaoRegistrarViagem:
@@ -463,6 +561,27 @@ func (s *Store) recursosDoComandoSemLock(c Comando) ([]string, error) {
 		for _, p := range d.Participacoes {
 			add("escrow:" + p.EscrowID)
 			add("itinerario:" + p.ItinerarioID)
+		}
+		for _, id := range d.Ausentes {
+			esc := s.escrows[id]
+			add("escrow:" + id)
+			add("carteira:" + esc.PassageiroID)
+			add("reputacao:" + esc.PassageiroID)
+		}
+	case OperacaoConcluirCarona:
+		d, e := DecodificarDados[DadosConcluirCarona](c)
+		if e != nil {
+			return nil, e
+		}
+		chave := d.EmpresaID + "/" + d.CaronaID
+		add("viagem:" + chave)
+		for _, p := range s.viagens[chave].Participacoes {
+			esc := s.escrows[p.EscrowID]
+			add("escrow:" + esc.ID)
+			add("carteira:" + esc.PassageiroID)
+			for _, b := range esc.Beneficiarios {
+				add("carteira:" + b.CarteiraID)
+			}
 		}
 	case OperacaoRegistrarReputacao:
 		d, e := DecodificarDados[DadosReputacao](c)
@@ -506,7 +625,7 @@ func (s *Store) executarSemLock(c Comando) error {
 		saldo.Disponivel -= total
 		saldo.Bloqueado += total
 		s.saldos[d.PassageiroID] = saldo
-		s.escrows[d.EscrowID] = Escrow{ID: d.EscrowID, ItinerarioID: d.ItinerarioID, PassageiroID: d.PassageiroID, ValorTotal: total, Beneficiarios: append([]Beneficiario(nil), d.Beneficiarios...), Status: EscrowBloqueado, CriadoEm: c.CriadoEm}
+		s.escrows[d.EscrowID] = Escrow{ID: d.EscrowID, ItinerarioID: d.ItinerarioID, PassageiroID: d.PassageiroID, ValorTotal: total, Beneficiarios: append([]Beneficiario(nil), d.Beneficiarios...), Status: EscrowBloqueado, CriadoEm: c.CriadoEm, EmpresaPagadora: d.EmpresaPagadora, PrimeiraSaida: d.PrimeiraSaida}
 	case OperacaoLiquidarEscrow:
 		d, _ := DecodificarDados[DadosLiquidarEscrow](c)
 		esc := s.escrows[d.EscrowID]
@@ -525,23 +644,35 @@ func (s *Store) executarSemLock(c Comando) error {
 	case OperacaoCancelarEscrow:
 		d, _ := DecodificarDados[DadosCancelarEscrow](c)
 		esc := s.escrows[d.EscrowID]
-		saldo := s.saldos[esc.PassageiroID]
-		saldo.Bloqueado -= esc.ValorTotal
-		saldo.Disponivel += d.Devolucao
-		s.saldos[esc.PassageiroID] = saldo
-		for _, retencao := range d.Retencoes {
-			dest := s.saldos[retencao.CarteiraID]
-			dest.Disponivel += retencao.Valor
-			s.saldos[retencao.CarteiraID] = dest
+		devolucao, retencoes, tardio := cancelamento(esc, d, c.CriadoEm)
+		s.resolverEscrow(esc, c.CriadoEm, devolucao, retencoes, EscrowCancelado)
+		if tardio {
+			s.reputacao = append(s.reputacao, EventoReputacao{ID: c.ID, ItinerarioID: esc.ItinerarioID, AutorID: c.Autor, AlvoID: esc.PassageiroID, Tipo: "cancelamento_tardio", CriadoEm: c.CriadoEm})
 		}
-		agora := c.CriadoEm
-		esc.Status = EscrowCancelado
-		esc.FinalizadoEm = &agora
-		s.escrows[esc.ID] = esc
 	case OperacaoRegistrarViagem:
 		d, _ := DecodificarDados[DadosRegistrarViagem](c)
 		chave := d.EmpresaID + "/" + d.CaronaID
 		s.viagens[chave] = EventoViagem{ID: d.ViagemID, EmpresaID: d.EmpresaID, CaronaID: d.CaronaID, MotoristaID: c.Autor, Participacoes: append([]ParticipacaoViagem(nil), d.Participacoes...), IniciadaEm: c.CriadoEm}
+		for _, id := range d.Ausentes {
+			esc := s.escrows[id]
+			s.reputacao = append(s.reputacao, EventoReputacao{ID: c.ID + "/" + id, ItinerarioID: esc.ItinerarioID, AutorID: c.Autor, AlvoID: esc.PassageiroID, Tipo: "ausencia_embarque", CriadoEm: c.CriadoEm})
+			s.resolverEscrow(esc, c.CriadoEm, esc.ValorTotal, nil, EscrowCancelado)
+			finalizado := s.escrows[id]
+			finalizado.MotivoFinalizacao = "ausencia_embarque"
+			s.escrows[id] = finalizado
+		}
+	case OperacaoConcluirCarona:
+		d, _ := DecodificarDados[DadosConcluirCarona](c)
+		chave := d.EmpresaID + "/" + d.CaronaID
+		v := s.viagens[chave]
+		v.ConcluidaEm = &c.CriadoEm
+		s.viagens[chave] = v
+		for _, p := range v.Participacoes {
+			if s.prontoParaLiquidar(p.EscrowID) {
+				esc := s.escrows[p.EscrowID]
+				s.resolverEscrow(esc, c.CriadoEm, 0, esc.Beneficiarios, EscrowLiquidado)
+			}
+		}
 	case OperacaoRegistrarReputacao:
 		d, _ := DecodificarDados[DadosReputacao](c)
 		s.reputacao = append(s.reputacao, EventoReputacao{ID: d.EventoID, ItinerarioID: d.ItinerarioID, AutorID: c.Autor, AlvoID: d.AlvoID, Tipo: d.Tipo, Nota: d.Nota, Descricao: d.Descricao, CriadoEm: c.CriadoEm})
@@ -606,18 +737,28 @@ func (s *Store) liberarPendenciaSemLock(id string) {
 }
 
 func (s *Store) salvarSemLock() error {
+	return s.salvarSnapshot(s.snapshotSemLock(""))
+}
+
+func (s *Store) snapshotSemLock(ignorarPendencia string) snapshot {
+	snap := snapshot{}
+	for _, id := range s.ordem {
+		snap.Registros = append(snap.Registros, s.registros[id])
+	}
+	for id, p := range s.pendentes {
+		if id != ignorarPendencia {
+			snap.Pendentes = append(snap.Pendentes, p)
+		}
+	}
+	return snap
+}
+
+func (s *Store) salvarSnapshot(snap snapshot) error {
 	if s.caminho == "" {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(s.caminho), 0o755); err != nil {
 		return err
-	}
-	snap := snapshot{}
-	for _, id := range s.ordem {
-		snap.Registros = append(snap.Registros, s.registros[id])
-	}
-	for _, p := range s.pendentes {
-		snap.Pendentes = append(snap.Pendentes, p)
 	}
 	brutos, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
@@ -700,10 +841,15 @@ func (s *Store) PassageirosDaCarona(empresaID, caronaID, motoristaID string) []P
 	defer s.mu.RUnlock()
 	lista := []PassageiroCarona{}
 	for _, esc := range s.escrows {
-		if esc.Status != EscrowBloqueado || !motoristaAtendeCarona(esc, motoristaID, empresaID, caronaID) {
+		if esc.Status != EscrowBloqueado {
 			continue
 		}
-		lista = append(lista, PassageiroCarona{ItinerarioID: esc.ItinerarioID, PassageiroID: esc.PassageiroID, EscrowID: esc.ID})
+		for _, b := range esc.Beneficiarios {
+			if b.CarteiraID == motoristaID && b.EmpresaID == empresaID && caronaDoTrecho(b.TrechoID) == caronaID && b.HashEmbarque != "" {
+				lista = append(lista, PassageiroCarona{ItinerarioID: esc.ItinerarioID, PassageiroID: esc.PassageiroID, EscrowID: esc.ID, HashEmbarque: b.HashEmbarque})
+				break
+			}
+		}
 	}
 	sort.Slice(lista, func(i, j int) bool {
 		if lista[i].PassageiroID == lista[j].PassageiroID {
@@ -716,13 +862,17 @@ func (s *Store) PassageirosDaCarona(empresaID, caronaID, motoristaID string) []P
 func (s *Store) ProntoParaLiquidar(escrowID string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.prontoParaLiquidar(escrowID)
+}
+
+func (s *Store) prontoParaLiquidar(escrowID string) bool {
 	esc, ok := s.escrows[escrowID]
 	if !ok || esc.Status != EscrowBloqueado {
 		return false
 	}
 	for _, b := range esc.Beneficiarios {
 		viagem, ok := s.viagens[b.EmpresaID+"/"+caronaDoTrecho(b.TrechoID)]
-		if !ok {
+		if !ok || viagem.ConcluidaEm == nil {
 			return false
 		}
 		presente := false

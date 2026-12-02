@@ -174,6 +174,13 @@ func processarPedido(estado *Estado, pedido comum.Pedido) comum.Resposta {
 		err := estado.RegistrarAvaliacao(pedido.Token, dados)
 		return respostaResultado(pedido.ID, "avaliação registrada no ledger", nil, err)
 
+	case comum.AcaoConcluirCorrida:
+		var dados comum.IniciarCorridaDados
+		if err := lerPedido(pedido, &dados); err != nil {
+			return respostaErro(pedido.ID, err)
+		}
+		return respostaResultado(pedido.ID, "corrida concluída no ledger", nil, estado.ConcluirCorrida(pedido.Token, dados))
+
 	case comum.AcaoConsultarReputacao:
 		var dados comum.ReputacaoConsulta
 		if err := lerPedido(pedido, &dados); err != nil {

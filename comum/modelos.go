@@ -56,12 +56,13 @@ type ResultadoBuscaItinerarios struct {
 
 // Reserva guarda o itinerário escolhido e continua no histórico se for cancelada.
 type Reserva struct {
-	ID             string     `json:"id"`
-	TransacaoID    string     `json:"transacao_id,omitempty"`
-	Passageiro     string     `json:"passageiro"`
-	NomePassageiro string     `json:"nome_passageiro"`
-	Status         string     `json:"status"`
-	CriadaEm       time.Time  `json:"criada_em"`
-	Itinerario     Itinerario `json:"itinerario"`
-	EscrowID       string     `json:"escrow_id,omitempty"`
+	ID                string     `json:"id"`
+	TransacaoID       string     `json:"transacao_id,omitempty"`
+	Passageiro        string     `json:"passageiro"`
+	NomePassageiro    string     `json:"nome_passageiro"`
+	Status            string     `json:"status"`
+	CriadaEm          time.Time  `json:"criada_em"`
+	Itinerario        Itinerario `json:"itinerario"`
+	EscrowID          string     `json:"escrow_id,omitempty"`
+	ComCodigoEmbarque bool       `json:"com_codigo_embarque,omitempty"`
 }
