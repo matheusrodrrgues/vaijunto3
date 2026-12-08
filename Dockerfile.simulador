@@ -4,6 +4,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY comum ./comum
 COPY ledger ./ledger
+COPY auditoria ./auditoria
 COPY simulador ./simulador
 RUN go mod download
 RUN CGO_ENABLED=0 go build -o /out/simulador ./simulador

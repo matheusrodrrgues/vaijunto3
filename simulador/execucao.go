@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"vaijunto/auditoria"
 	"vaijunto/comum"
 	"vaijunto/ledger"
 )
@@ -19,6 +20,8 @@ import (
 type resultadoOperacao struct {
 	Empresa   string
 	Usuario   string
+	Carteira  string
+	EscrowID  string
 	Categoria string
 	Duracao   time.Duration
 	Parcial   bool
@@ -222,6 +225,8 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 		return resultado
 	}
 	resultado.Usuario = usuarioSim
+	resultado.Carteira = login.CarteiraID
+	resultado.EscrowID = escrowID
 	resposta, err = conexao.Enviar(comum.AcaoConfirmarReserva, comum.ConfirmarReservaDados{ID: escolhida.ID, Escrow: cmdEscrow})
 	if err != nil || !resposta.Sucesso {
 		resultado.Categoria, resultado.Erro = "reserva_recusada", mensagemResposta(resposta, err)
@@ -293,6 +298,10 @@ func verificarResultado(config configuracao, alvos []empresaAlvo, relatorio *Rel
 	} else if config.servicoFalha == "" && relatorio.ReservasConfirmadasFinais == 0 {
 		relatorio.Inconsistencias = append(relatorio.Inconsistencias, "a carga sem falha não confirmou nenhuma reserva")
 	}
+	if config.reservasEsperadas > 0 && relatorio.ReservasConfirmadasFinais != config.reservasEsperadas {
+		relatorio.Inconsistencias = append(relatorio.Inconsistencias,
+			fmt.Sprintf("esperava %d reservas finais, encontrou %d", config.reservasEsperadas, relatorio.ReservasConfirmadasFinais))
+	}
 	ocupacao := make(map[string]int)
 	for _, reserva := range relatorio.reservasConfirmadas {
 		for _, trecho := range reserva.Itinerario.Trechos {
@@ -321,8 +330,54 @@ func verificarResultado(config configuracao, alvos []empresaAlvo, relatorio *Rel
 					alvo.ID, resumo.Preparadas, resumo.CoordenacoesPendentes))
 		}
 	}
+	verificarFinanceiro(alvos, relatorio)
 	sort.Strings(relatorio.Inconsistencias)
 	relatorio.Aprovado = len(relatorio.Inconsistencias) == 0
+}
+
+func verificarFinanceiro(alvos []empresaAlvo, relatorio *Relatorio) {
+	fontes := make(map[string]string, len(alvos))
+	for _, alvo := range alvos {
+		fontes[alvo.ID] = alvo.URLREST
+	}
+	ctx := context.Background()
+	chaves, err := auditoria.ColetarChaves(ctx, fontes)
+	if err != nil {
+		relatorio.Inconsistencias = append(relatorio.Inconsistencias, "auditoria do ledger: "+err.Error())
+		return
+	}
+	replicas, estado, err := auditoria.Verificar(ctx, fontes, chaves)
+	relatorio.ReplicasLedger = replicas
+	if err != nil {
+		relatorio.Inconsistencias = append(relatorio.Inconsistencias, "auditoria do ledger: "+err.Error())
+		return
+	}
+	confirmadas := make(map[string]comum.Reserva, len(relatorio.reservasConfirmadas))
+	for _, reserva := range relatorio.reservasConfirmadas {
+		confirmadas[reserva.EscrowID] = reserva
+	}
+	for _, tentativa := range relatorio.tentativasReserva {
+		escrow, existe := estado.Escrow(tentativa.EscrowID)
+		saldo := estado.Saldo(tentativa.Carteira)
+		reserva, confirmada := confirmadas[tentativa.EscrowID]
+		if !confirmada {
+			if (existe && escrow.Status != ledger.EscrowCancelado) || saldo.Bloqueado != 0 {
+				relatorio.Inconsistencias = append(relatorio.Inconsistencias, "créditos comprometidos sem reserva confirmada: "+tentativa.EscrowID)
+			}
+			continue
+		}
+		total := int64(reserva.Itinerario.PrecoCentavos)
+		if !existe || escrow.Status != ledger.EscrowBloqueado || escrow.ItinerarioID != reserva.Itinerario.ID ||
+			escrow.PassageiroID != tentativa.Carteira || escrow.ValorTotal != total || saldo.Bloqueado != total {
+			relatorio.Inconsistencias = append(relatorio.Inconsistencias, "reserva sem bloqueio financeiro correspondente: "+reserva.Itinerario.ID)
+			continue
+		}
+		relatorio.Evidencias = append(relatorio.Evidencias, EvidenciaReserva{reserva.Itinerario.ID, escrow.ID, escrow.PassageiroID, saldo})
+		delete(confirmadas, tentativa.EscrowID)
+	}
+	for _, reserva := range confirmadas {
+		relatorio.Inconsistencias = append(relatorio.Inconsistencias, "reserva final sem comprovação financeira: "+reserva.Itinerario.ID)
+	}
 }
 
 func coletarReservasFinais(config configuracao, alvos map[string]empresaAlvo, relatorio *Relatorio) []comum.Reserva {

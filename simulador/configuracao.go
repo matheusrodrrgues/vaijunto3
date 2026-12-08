@@ -28,6 +28,7 @@ type configuracao struct {
 	concorrencia       int
 	duracao            time.Duration
 	capacidadeEsperada int
+	reservasEsperadas  int
 	esperaRecuperacao  time.Duration
 	servicoFalha       string
 	falhaApos          time.Duration
@@ -50,7 +51,7 @@ func (c configuracao) validar() error {
 	if c.requisicoes < 1 && c.duracao <= 0 {
 		return errors.New("requisicoes deve ser positiva quando duracao não for usada")
 	}
-	if c.concorrencia < 1 || c.capacidadeEsperada < 1 || c.esperaRecuperacao < 0 {
+	if c.concorrencia < 1 || c.capacidadeEsperada < 1 || c.reservasEsperadas < 0 || c.esperaRecuperacao < 0 {
 		return errors.New("concorrência, capacidade e espera precisam ser válidas")
 	}
 	if c.servicoFalha != "" && (c.falhaApos < 0 || c.falhaDuracao <= 0) {

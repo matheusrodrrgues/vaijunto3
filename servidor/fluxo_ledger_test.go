@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"vaijunto/auditoria"
 	"vaijunto/comum"
 	"vaijunto/ledger"
 )
@@ -67,7 +68,28 @@ func TestFluxoCompletoReservaEscrowPagamentoEAvaliacao(t *testing.T) {
 		t.Fatal(err)
 	}
 	codigo := ledger.CodigoEmbarque(chavesPass, escrowID, "empresa-a", carona.ID)
-	cmdEscrow, _ := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, carteiraPass, 2, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: iti.ID, PassageiroID: carteiraPass, EmpresaPagadora: "empresa-a", PrimeiraSaida: &iti.Trechos[0].Saida, Beneficiarios: []ledger.Beneficiario{{CarteiraID: carteiraMotorista, Valor: 3500, EmpresaID: "empresa-a", TrechoID: carona.ID + "/0", HashEmbarque: ledger.HashCodigoEmbarque(codigo)}}}, chavesPass)
+	dadosEscrow := ledger.DadosBloquearEscrow{
+		EscrowID: escrowID, ItinerarioID: iti.ID, PassageiroID: carteiraPass, EmpresaPagadora: "empresa-a",
+		PrimeiraSaida: &iti.Trechos[0].Saida,
+		Beneficiarios: []ledger.Beneficiario{{
+			CarteiraID: carteiraMotorista, Valor: 3500, EmpresaID: "empresa-a",
+			TrechoID: carona.ID + "/0", HashEmbarque: ledger.HashCodigoEmbarque(codigo),
+		}},
+	}
+	escrowAlheio, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, carteiraPass, 2, dadosEscrow, chavesMotorista)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := estado.ConfirmarReservaComEscrow(loginPass.Token, iti.ID, escrowAlheio); err == nil {
+		t.Fatal("servidor aceitou bloquear a carteira do passageiro com outra chave")
+	}
+	if saldo := ld.store.Saldo(carteiraPass); saldo != (ledger.Saldo{Disponivel: 100000}) {
+		t.Fatalf("tentativa de usar chave alheia alterou o saldo: %+v", saldo)
+	}
+	cmdEscrow, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, carteiraPass, 2, dadosEscrow, chavesPass)
+	if err != nil {
+		t.Fatal(err)
+	}
 	reserva, err := estado.ConfirmarReservaComEscrow(loginPass.Token, iti.ID, cmdEscrow)
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +146,21 @@ func TestFluxoCompletoReservaEscrowPagamentoEAvaliacao(t *testing.T) {
 	if err != nil || len(reservas) != 1 || reservas[0].Status != comum.StatusReservaConcluida {
 		t.Fatalf("reserva não reconciliada após a viagem: %v %+v", err, reservas)
 	}
-	evento, _ := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarReputacao, carteiraPass, 3, ledger.DadosReputacao{EventoID: "rep-fluxo", ItinerarioID: iti.ID, AlvoID: carteiraMotorista, Tipo: "avaliacao", Nota: 5, Descricao: "ótima viagem"}, chavesPass)
+	dadosAvaliacao := ledger.DadosReputacao{
+		EventoID: "rep-fluxo", ItinerarioID: iti.ID, AlvoID: carteiraMotorista,
+		Tipo: "avaliacao", Nota: 5, Descricao: "ótima viagem",
+	}
+	eventoAlheio, err := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarReputacao, carteiraPass, 3, dadosAvaliacao, chavesMotorista)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := estado.RegistrarAvaliacao(loginPass.Token, comum.AvaliacaoDados{ReservaID: reserva.ID, Evento: eventoAlheio}); err == nil {
+		t.Fatal("servidor aceitou avaliar em nome do passageiro com outra chave")
+	}
+	evento, err := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarReputacao, carteiraPass, 3, dadosAvaliacao, chavesPass)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := estado.RegistrarAvaliacao(loginPass.Token, comum.AvaliacaoDados{ReservaID: reserva.ID, Evento: evento}); err != nil {
 		t.Fatal(err)
 	}
@@ -133,5 +169,13 @@ func TestFluxoCompletoReservaEscrowPagamentoEAvaliacao(t *testing.T) {
 	}
 	if err := ld.store.Auditar(); err != nil {
 		t.Fatal(err)
+	}
+	historico, err := auditoria.Consultar(ld.store, "", iti.ID)
+	if err != nil || len(historico.Escrows) != 1 || historico.Escrows[0].Status != ledger.EscrowLiquidado ||
+		len(historico.Repasses) != 1 || historico.Repasses[0].Valor != 3500 || len(historico.Reputacao) != 1 {
+		t.Fatalf("auditoria do itinerário: %v %+v", err, historico)
+	}
+	if len(historico.Eventos) != 4 || historico.Eventos[1].Tipo != ledger.OperacaoRegistrarViagem {
+		t.Fatalf("histórico do itinerário incompleto: %+v", historico.Eventos)
 	}
 }

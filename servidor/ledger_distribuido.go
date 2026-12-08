@@ -237,18 +237,8 @@ func (l *LedgerDistribuido) submeterSemTrava(comando ledger.Comando) (ledger.Reg
 
 func (l *LedgerDistribuido) receberCertificado(registro ledger.Registro) error {
 	quorum := (len(l.pares)+1)/2 + 1
-	if len(registro.Votos) < quorum || !registro.ConfirmadoEm.Equal(registro.Comando.CriadoEm) {
-		return errors.New("registro não possui certificado de quórum")
-	}
-	chaves := make(map[string]bool)
-	for empresa, assinatura := range registro.Votos {
-		chave := l.chaveDaEmpresa(empresa)
-		if ledger.VerificarVoto(registro.Hash, assinatura, chave) {
-			chaves[chave] = true
-		}
-	}
-	if len(chaves) < quorum {
-		return errors.New("registro não possui votos válidos da maioria")
+	if err := ledger.VerificarCertificado(registro, quorum, l.chaveDaEmpresa); err != nil {
+		return err
 	}
 	return l.store.Importar(registro)
 }

@@ -2,6 +2,8 @@
 
 Este roteiro prepara o VaiJunto para uma apresentação com uma empresa em cada computador, abre os clientes de motorista e passageiro e executa testes de integração, concorrência e recuperação de falha.
 
+Após conferir a comunicação entre os nós, use o [roteiro de validação do barema](VALIDACAO_BAREMA.md) para rodar a carga, consultar o histórico de outra réplica e demonstrar queda e adulteração. Ele traz os IPs do último ensaio e gera os arquivos de evidência.
+
 ## 1. Organização do laboratório
 
 Use três computadores na mesma rede local. Substitua os endereços de exemplo pelos IPs reais:
@@ -16,7 +18,7 @@ Em cada máquina:
 
 1. copie ou clone a mesma versão do projeto;
 2. abra o terminal na raiz do projeto;
-3. confirme que Go 1.22 ou superior, Docker Engine e Docker Compose estão disponíveis;
+3. confirme que Go compatível com o `go.mod` (Go 1.26 ou superior), Docker Engine e Docker Compose estão disponíveis;
 4. libere as portas TCP `9000` e `8080` no firewall.
 
 Descubra o IPv4 de cada computador com:
@@ -155,12 +157,7 @@ Passageiro:
 VAIJUNTO_SERVER=192.168.0.103:9000 go run ./cliente
 ```
 
-Contas iniciais:
-
-| Perfil | Usuário | Senha |
-|---|---|---|
-| Motorista | `motorista` | `1234` |
-| Passageiro | `cliente` | `1234` |
+Crie contas novas pelo menu para gerar a identidade do V3. As contas de motorista criadas pelo preparador podem ser abertas no computador que guarda as chaves locais dele.
 
 Cada usuário deve se conectar somente ao servidor de sua própria empresa. A busca e a reserva entre empresas são realizadas pelos servidores.
 

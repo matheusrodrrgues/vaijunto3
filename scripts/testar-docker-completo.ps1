@@ -1,5 +1,5 @@
 param(
-    [string]$Data = "2026-12-05",
+    [string]$Data = (Get-Date).AddDays(1).ToString("yyyy-MM-dd"),
     [int]$Requisicoes = 60,
     [int]$Concorrencia = 60,
     [switch]$SemBuild
@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = "Stop"
 $raizProjeto = Split-Path -Parent $PSScriptRoot
 Set-Location $raizProjeto
+$DataFalha = [DateTime]::ParseExact($Data, "yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture).AddDays(1).ToString("yyyy-MM-dd")
 
 function Conferir-Saida {
     param([string]$Etapa)
@@ -36,27 +37,28 @@ docker compose --profile teste run --rm simulador `
     -requisicoes $Requisicoes `
     -concorrencia $Concorrencia `
     -capacidade 1 `
-    -espera-recuperacao 17s `
+    -reservas-esperadas 1 `
+    -espera-recuperacao 22s `
     -json relatorios/concorrencia.json `
     -csv relatorios/concorrencia.csv
 Conferir-Saida "teste de concorrência"
 
 Write-Host ""
 Write-Host "=== 4. Novo conjunto de assentos para o teste de falha ==="
-docker compose --profile demonstracao run --rm preparador -data $Data -assentos 1
+docker compose --profile demonstracao run --rm preparador -data $DataFalha -assentos 1
 Conferir-Saida "preparação do teste de falha"
 
 Write-Host ""
 Write-Host "=== 5. Queda e recuperação da LulaTransportes ==="
 go run ./simulador `
-    -data $Data `
+    -data $DataFalha `
     -duracao 30s `
     -concorrencia 20 `
     -capacidade 1 `
     -falha-servico empresa-b `
     -falha-apos 5s `
     -falha-duracao 5s `
-    -espera-recuperacao 17s `
+    -espera-recuperacao 22s `
     -json relatorios/falha-recuperacao.json `
     -csv relatorios/falha-recuperacao.csv
 Conferir-Saida "teste de falha e recuperação"
@@ -77,7 +79,7 @@ foreach ($endereco in $diagnosticos) {
 }
 
 Write-Host ""
-Write-Host "TODOS OS TESTES FORAM APROVADOS."
+Write-Host "Simulações de concorrência e de falha aprovadas."
 Write-Host "Relatórios:"
 Write-Host "- relatorios/concorrencia.json"
 Write-Host "- relatorios/falha-recuperacao.json"

@@ -4,6 +4,16 @@ O simulador cria passageiros sem interface gráfica, conecta-os por TCP aos serv
 
 Antes do teste, publique caronas que formem o itinerário informado. Para uma disputa controlada do último assento, use capacidade igual a `1` em todos os trechos envolvidos e informe `-capacidade 1`.
 
+## Linux com uma empresa por máquina
+
+Com as três empresas de pé, confirme os IPs de A, B e C e escolha uma data livre. O script publica a rota, roda a disputa e salva o relatório:
+
+```bash
+bash scripts/simular-laboratorio.sh "$(date -d '+2 days' +%F)" 172.16.201.10 172.16.201.8 172.16.201.6
+```
+
+Os endereços padrão abaixo pertencem ao Compose em um único computador. Para execução manual no laboratório, passe explicitamente o mapa TCP em `-empresas` e o mapa HTTP em `-rest`. O teste de parada nos hosts físicos é descrito no [roteiro do barema](VALIDACAO_BAREMA.md).
+
 ## Execução no computador
 
 Com as três empresas do Compose em execução:
@@ -69,13 +79,17 @@ O resultado é reprovado quando:
 - uma empresa termina com preparação ainda ativa;
 - um coordenador termina com decisão pendente;
 - a falha solicitada não pôde ser injetada ou o serviço não pôde ser restaurado;
-- algum servidor não responde ao diagnóstico final.
+- algum servidor não responde ao diagnóstico final;
+- assinaturas, certificados ou encadeamento não passam na auditoria, ou os digests das réplicas diferem;
+- uma reserva final não possui escrow bloqueado com valor e carteira correspondentes;
+- uma tentativa que ficou sem reserva conservou um escrow ativo ou saldo bloqueado;
+- o total final de reservas difere de `-reservas-esperadas`, quando informado.
 
 Reservas recusadas por falta de assento são um resultado esperado e não representam inconsistência.
 
 ## Métricas
 
-O JSON e o CSV registram:
+O relatório registra:
 
 - total por categoria;
 - confirmações, recusas, buscas parciais e erros de conexão;
@@ -85,6 +99,8 @@ O JSON e o CSV registram:
 - resumo das transações de cada empresa;
 - inconsistências detectadas e resultado final.
 
+O JSON inclui também o digest de cada réplica e a evidência financeira da reserva vencedora. O CSV é o resumo tabular da carga.
+
 ## Opções principais
 
 | Opção | Padrão | Finalidade |
@@ -93,6 +109,7 @@ O JSON e o CSV registram:
 | `-duracao` | `0` | Mantém a carga durante o período informado |
 | `-concorrencia` | `20` | Máximo de operações simultâneas |
 | `-capacidade` | `1` | Capacidade esperada por trecho |
+| `-reservas-esperadas` | `0` | Exige o total indicado de reservas finais quando maior que zero |
 | `-espera-recuperacao` | `17s` | Espera antes da auditoria final |
 | `-falha-servico` | vazio | Serviço do Compose que será interrompido |
 | `-json` | `relatorios/simulacao.json` | Relatório detalhado |

@@ -23,6 +23,23 @@ func VerificarVoto(hash, assinatura, chave string) bool {
 	return err == nil && len(voto) == ed25519.SignatureSize && ed25519.Verify(ed25519.PublicKey(publica), mensagemVoto(hash), voto)
 }
 
+func VerificarCertificado(registro Registro, quorum int, chaveDaEmpresa func(string) string) error {
+	if quorum < 1 || len(registro.Votos) < quorum || !registro.ConfirmadoEm.Equal(registro.Comando.CriadoEm) {
+		return errors.New("registro não possui certificado de quórum")
+	}
+	chaves := make(map[string]bool)
+	for empresa, assinatura := range registro.Votos {
+		chave := chaveDaEmpresa(empresa)
+		if VerificarVoto(registro.Hash, assinatura, chave) {
+			chaves[chave] = true
+		}
+	}
+	if len(chaves) < quorum {
+		return errors.New("registro não possui votos válidos da maioria")
+	}
+	return nil
+}
+
 func mensagemVoto(hash string) []byte {
 	return []byte("vaijunto/voto-ledger/v1:" + hash)
 }

@@ -21,6 +21,7 @@ func main() {
 	flag.IntVar(&config.concorrencia, "concorrencia", 20, "quantidade máxima de operações simultâneas")
 	flag.DurationVar(&config.duracao, "duracao", 0, "duração do teste; quando positiva substitui requisicoes")
 	flag.IntVar(&config.capacidadeEsperada, "capacidade", 1, "capacidade esperada por trecho para detectar venda dupla")
+	flag.IntVar(&config.reservasEsperadas, "reservas-esperadas", 0, "total exato de reservas finais quando maior que zero")
 	flag.DurationVar(&config.esperaRecuperacao, "espera-recuperacao", 17*time.Second, "tempo para recuperação e expiração de preparações")
 	flag.StringVar(&config.servicoFalha, "falha-servico", "", "serviço Docker a interromper, por exemplo empresa-b")
 	flag.DurationVar(&config.falhaApos, "falha-apos", 2*time.Second, "tempo até interromper o serviço")

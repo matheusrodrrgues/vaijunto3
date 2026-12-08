@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"vaijunto/auditoria"
 	"vaijunto/ledger"
 )
 
@@ -69,6 +71,10 @@ func TestLedgerDistribuidoMantemQuorumComUmNoForaERecuperaReplica(t *testing.T) 
 	for _, nome := range nomes {
 		ledgers[nome].garantirIdentidadeNo()
 	}
+	chaves, err := auditoria.ColetarChaves(context.Background(), urls)
+	if err != nil {
+		t.Fatal(err)
+	}
 	pass, _ := ledger.GerarParDeChaves()
 	passID := ledger.CarteiraIDDaChave(pass.Publica)
 	cmdID, _ := ledger.NovoComandoAssinado(ledger.OperacaoRegistrarIdentidade, passID, 1, ledger.DadosRegistrarIdentidade{CarteiraID: passID, ChavePublica: pass.Publica, Perfil: "passageiro"}, pass)
@@ -113,6 +119,9 @@ func TestLedgerDistribuidoMantemQuorumComUmNoForaERecuperaReplica(t *testing.T) 
 	adulterado[ultimo].Votos = map[string]string{"empresa-a": original.Votos["empresa-a"]}
 	historicoAdulterado["empresa-a"] = adulterado
 	mu.Unlock()
+	if _, _, err := auditoria.Verificar(context.Background(), map[string]string{"empresa-a": urls["empresa-a"]}, chaves); err == nil {
+		t.Fatal("auditor independente aceitou histórico com só um voto")
+	}
 	ledgers["empresa-c"].sincronizar()
 	if _, ok := ledgers["empresa-c"].store.Escrow("esc-quorum"); ok {
 		t.Fatal("réplica importou um registro com apenas um voto")
@@ -122,19 +131,48 @@ func TestLedgerDistribuidoMantemQuorumComUmNoForaERecuperaReplica(t *testing.T) 
 	adulterado[len(adulterado)-1].Hash = "historico-adulterado"
 	historicoAdulterado["empresa-a"] = adulterado
 	mu.Unlock()
+	if _, _, err := auditoria.Verificar(context.Background(), map[string]string{"empresa-a": urls["empresa-a"]}, chaves); err == nil {
+		t.Fatal("auditor independente aceitou hash adulterado")
+	}
 	ledgers["empresa-c"].sincronizar()
 	if _, ok := ledgers["empresa-c"].store.Escrow("esc-quorum"); ok {
 		t.Fatal("réplica importou um registro adulterado")
 	}
 	mu.Lock()
+	adulterado[ultimo] = original
+	adulterado[ultimo].Comando.Dados = json.RawMessage(`{"escrow_id":"esc-quorum","itinerario_id":"itinerario-alterado"}`)
+	mu.Unlock()
+	if _, _, err := auditoria.Verificar(context.Background(), map[string]string{"empresa-a": urls["empresa-a"]}, chaves); err == nil {
+		t.Fatal("auditor independente aceitou um comando alterado que conservava hash e votos originais")
+	}
+	mu.Lock()
 	delete(historicoAdulterado, "empresa-a")
 	bloqueados["empresa-b"] = false
 	mu.Unlock()
+	if _, _, err := auditoria.Verificar(context.Background(), urls, chaves); err == nil {
+		t.Fatal("auditoria aceitou uma réplica atrasada como sincronizada")
+	}
 	ledgers["empresa-c"].sincronizar()
 	if esc, ok := ledgers["empresa-c"].store.Escrow("esc-quorum"); !ok || esc.Status != ledger.EscrowBloqueado {
 		t.Fatalf("réplica não se recuperou: %+v %t", esc, ok)
 	}
+	replicas, _, err := auditoria.Verificar(context.Background(), urls, chaves)
+	if err != nil || len(replicas) != 3 {
+		t.Fatalf("auditoria das três réplicas após recuperação: %v %+v", err, replicas)
+	}
 	mu.Lock()
+	bloqueados["empresa-a"], bloqueados["empresa-b"] = true, true
+	mu.Unlock()
+	_, estadoAuditado, err := auditoria.Verificar(context.Background(), map[string]string{"empresa-c": urls["empresa-c"]}, chaves)
+	if err != nil {
+		t.Fatalf("auditoria deveria funcionar sem A e B: %v", err)
+	}
+	historico, err := auditoria.Consultar(estadoAuditado, passID, "")
+	if err != nil || historico.Saldo == nil || *historico.Saldo != (ledger.Saldo{Disponivel: 7000, Bloqueado: 3000}) {
+		t.Fatalf("saldo auditado por C: %v %+v", err, historico)
+	}
+	mu.Lock()
+	bloqueados["empresa-a"], bloqueados["empresa-b"] = false, false
 	semCommit["empresa-b"], semCommit["empresa-c"] = true, true
 	mu.Unlock()
 	certificado, err := ledgers["empresa-a"].SubmeterDoNo(ledger.OperacaoEmitirCreditos, ledger.DadosEmitirCreditos{CarteiraID: passID, Valor: 1000, Motivo: "teste", Referencia: "rec-entrega-atrasada"})

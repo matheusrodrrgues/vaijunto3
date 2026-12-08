@@ -930,3 +930,14 @@ func (s *Store) Auditar() error {
 	}
 	return nil
 }
+
+// ReproduzirHistorico valida os registros recebidos e reconstrói o estado em memória.
+func ReproduzirHistorico(registros []Registro, emissores map[string]string) (*Store, error) {
+	store := novoStore("", emissores)
+	for _, registro := range registros {
+		if err := store.aplicarRegistroSemLock(registro, true); err != nil {
+			return nil, fmt.Errorf("registro %s: %w", registro.Comando.ID, err)
+		}
+	}
+	return store, nil
+}

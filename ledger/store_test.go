@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -93,14 +94,31 @@ func TestAssinaturaNonceEGastoDuploSaoRejeitados(t *testing.T) {
 	if err := c.store.Preparar(primeiro, time.Second); err != nil {
 		t.Fatal(err)
 	}
-	segundo := c.comando(OperacaoBloquearEscrow, "empresa-a:passageiro", c.pass, DadosBloquearEscrow{EscrowID: "esc-b", ItinerarioID: "iti-b", PassageiroID: "empresa-a:passageiro", Beneficiarios: []Beneficiario{{CarteiraID: "empresa-b:motorista", Valor: 8000}}})
-	if err := c.store.Preparar(segundo, time.Second); err == nil {
-		t.Fatal("segunda preparação deveria conflitar com recursos bloqueados")
+	dadosSegundo := DadosBloquearEscrow{EscrowID: "esc-b", ItinerarioID: "iti-b", PassageiroID: dados.PassageiroID, Beneficiarios: dados.Beneficiarios}
+	segundo, err := NovoComandoAssinado(OperacaoBloquearEscrow, primeiro.Autor, primeiro.Nonce, dadosSegundo, c.pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.store.Preparar(segundo, time.Second); err == nil || !strings.Contains(err.Error(), "já está preparado") {
+		t.Fatalf("esperava conflito de preparação, obtive %v", err)
 	}
 	forjada := primeiro
 	forjada.Assinatura = segundo.Assinatura
 	if err := forjada.VerificarAssinatura(); err == nil {
 		t.Fatal("assinatura forjada foi aceita")
+	}
+	if _, err := c.store.Confirmar(primeiro.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.store.Preparar(segundo, time.Second); err == nil || !strings.Contains(err.Error(), "nonce inválido") {
+		t.Fatalf("esperava recusa de nonce repetido, obtive %v", err)
+	}
+	novoNonce := c.comando(OperacaoBloquearEscrow, primeiro.Autor, c.pass, dadosSegundo)
+	if err := c.store.Preparar(novoNonce, time.Second); err == nil || !strings.Contains(err.Error(), "saldo insuficiente") {
+		t.Fatalf("esperava recusa de saldo insuficiente com nonce válido, obtive %v", err)
+	}
+	if saldo := c.store.Saldo(dados.PassageiroID); saldo != (Saldo{Disponivel: 2000, Bloqueado: 8000}) {
+		t.Fatalf("as recusas alteraram o saldo: %+v", saldo)
 	}
 }
 
@@ -113,37 +131,47 @@ func TestReputacaoExigeParticipacaoNoItinerario(t *testing.T) {
 	}
 }
 
-// TestLedgerAdulteradoNaoAbre simula a adulteração do arquivo do ledger e verifica se a abertura subsequente falha devido à assinatura inválida.
-func TestRepasseAguardaConclusaoDasDuasCaronas(t *testing.T) {
+func TestRepasseAguardaConclusaoDasTresCaronas(t *testing.T) {
 	c := novoCenario(t)
-	segundo, _ := GerarParDeChaves()
-	c.confirmar(OperacaoRegistrarIdentidade, "motorista-c", segundo, DadosRegistrarIdentidade{CarteiraID: "motorista-c", ChavePublica: segundo.Publica, EmpresaID: "empresa-c", Perfil: "motorista"})
+	motoristaA, _ := GerarParDeChaves()
+	motoristaC, _ := GerarParDeChaves()
+	c.confirmar(OperacaoRegistrarIdentidade, "motorista-a", motoristaA, DadosRegistrarIdentidade{CarteiraID: "motorista-a", ChavePublica: motoristaA.Publica, EmpresaID: "empresa-a", Perfil: "motorista"})
+	c.confirmar(OperacaoRegistrarIdentidade, "motorista-c", motoristaC, DadosRegistrarIdentidade{CarteiraID: "motorista-c", ChavePublica: motoristaC.Publica, EmpresaID: "empresa-c", Perfil: "motorista"})
 	saida := time.Now().Add(48 * time.Hour)
 	const passageiro = "empresa-a:passageiro"
+	c.confirmar(OperacaoEmitirCreditos, "node:empresa-a", c.no, DadosEmitirCreditos{CarteiraID: passageiro, Valor: 5000, Referencia: "rec-tres-caronas"})
 	c.confirmar(OperacaoBloquearEscrow, passageiro, c.pass, DadosBloquearEscrow{
-		EscrowID: "esc-duplo", ItinerarioID: "iti-duplo", PassageiroID: passageiro, EmpresaPagadora: "empresa-a", PrimeiraSaida: &saida,
+		EscrowID: "esc-tres", ItinerarioID: "iti-tres", PassageiroID: passageiro, EmpresaPagadora: "empresa-a", PrimeiraSaida: &saida,
 		Beneficiarios: []Beneficiario{
-			{CarteiraID: "empresa-b:motorista", EmpresaID: "empresa-b", TrechoID: "CAR-1/0", Valor: 2000},
-			{CarteiraID: "motorista-c", EmpresaID: "empresa-c", TrechoID: "CAR-2/0", Valor: 3000},
+			{CarteiraID: "motorista-a", EmpresaID: "empresa-a", TrechoID: "CAR-1/0", Valor: 2500},
+			{CarteiraID: "empresa-b:motorista", EmpresaID: "empresa-b", TrechoID: "CAR-2/0", Valor: 3500},
+			{CarteiraID: "motorista-c", EmpresaID: "empresa-c", TrechoID: "CAR-3/0", Valor: 4500},
 		},
 	})
 	concluir := func(empresa, motorista, carona string, chaves ParDeChaves) Registro {
 		c.confirmar(OperacaoRegistrarViagem, motorista, chaves, DadosRegistrarViagem{
 			ViagemID: "trip-" + carona, EmpresaID: empresa, CaronaID: carona,
-			Participacoes: []ParticipacaoViagem{{EscrowID: "esc-duplo", ItinerarioID: "iti-duplo", PassageiroID: passageiro}},
+			Participacoes: []ParticipacaoViagem{{EscrowID: "esc-tres", ItinerarioID: "iti-tres", PassageiroID: passageiro}},
 		})
 		return c.confirmar(OperacaoConcluirCarona, motorista, chaves, DadosConcluirCarona{EmpresaID: empresa, CaronaID: carona})
 	}
-	concluir("empresa-b", "empresa-b:motorista", "CAR-1", c.mot)
-	if c.store.Saldo("empresa-b:motorista").Disponivel != 0 || c.store.Saldo(passageiro).Bloqueado != 5000 {
-		t.Fatal("o primeiro motorista recebeu antes da conclusão do itinerário")
+	concluir("empresa-a", "motorista-a", "CAR-1", motoristaA)
+	concluir("empresa-b", "empresa-b:motorista", "CAR-2", c.mot)
+	if c.store.Saldo("motorista-a").Disponivel != 0 || c.store.Saldo("empresa-b:motorista").Disponivel != 0 ||
+		c.store.Saldo("motorista-c").Disponivel != 0 || c.store.Saldo(passageiro).Bloqueado != 10500 {
+		t.Fatal("houve liberação de créditos antes da conclusão do itinerário")
 	}
-	fim := concluir("empresa-c", "motorista-c", "CAR-2", segundo)
-	if c.store.Saldo("empresa-b:motorista").Disponivel != 2000 || c.store.Saldo("motorista-c").Disponivel != 3000 {
-		t.Fatal("os dois repasses deveriam ser feitos na mesma conclusão")
+	fim := concluir("empresa-c", "motorista-c", "CAR-3", motoristaC)
+	for carteira, valor := range map[string]int64{"motorista-a": 2500, "empresa-b:motorista": 3500, "motorista-c": 4500} {
+		if saldo := c.store.Saldo(carteira); saldo != (Saldo{Disponivel: valor}) {
+			t.Fatalf("repasse para %s: %+v, esperado %d", carteira, saldo, valor)
+		}
 	}
-	repasses := c.store.Repasses(fim.Comando.CriadoEm.Format("2006-01"))
-	if len(repasses) != 2 || repasses[0].EmpresaPagadora != "empresa-a" || repasses[1].EmpresaMotorista != "empresa-c" {
+	if saldo := c.store.Saldo(passageiro); saldo != (Saldo{Disponivel: 4500}) {
+		t.Fatalf("saldo final do passageiro: %+v", saldo)
+	}
+	repasses := c.store.Repasses(fim.Comando.CriadoEm.UTC().Format("2006-01"))
+	if len(repasses) != 3 || repasses[0].EmpresaPagadora != "empresa-a" || repasses[2].EmpresaMotorista != "empresa-c" {
 		t.Fatalf("acerto inconsistente: %+v", repasses)
 	}
 	if err := c.store.Auditar(); err != nil {
@@ -196,6 +224,7 @@ func TestMotoristaRegistraEmbarqueAntesDoPagamento(t *testing.T) {
 	}
 }
 
+// TestLedgerAdulteradoNaoAbre simula a adulteração do arquivo do ledger e verifica se a abertura subsequente falha devido à assinatura inválida.
 func TestLedgerAdulteradoNaoAbre(t *testing.T) {
 	c := novoCenario(t)
 	caminho := c.store.caminho

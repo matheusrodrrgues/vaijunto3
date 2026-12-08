@@ -14,7 +14,7 @@ function Executar-Etapa {
 
 Write-Host ""
 Write-Host "=== Formatação Go ==="
-$caminhosGo = Get-ChildItem -Path cliente,comum,ledger,motorista,preparador,servidor,simulador,terminal -Recurse -Filter "*.go" |
+$caminhosGo = Get-ChildItem -Path auditoria,cliente,cmd,comum,ledger,motorista,preparador,servidor,simulador,terminal -Recurse -Filter "*.go" |
     Select-Object -ExpandProperty FullName
 $naoFormatados = & gofmt -l $caminhosGo
 if ($LASTEXITCODE -ne 0) { throw "Não foi possível conferir a formatação Go." }

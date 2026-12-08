@@ -4,7 +4,7 @@
 
 Projeto do Problema 3 de TEC502. Um passageiro reserva um itinerário com caronas de empresas diferentes em uma única operação. Cada empresa mantém seus usuários, caronas e assentos. As três empresas replicam o ledger de identidades, créditos, embarques, repasses e reputação.
 
-[Executar](#execução-rápida-com-docker) · [Demonstrar](#demonstração-do-fluxo-completo) · [Arquitetura](#arquitetura) · [Testes](#testes-e-validação) · [Laboratório](#execução-em-três-computadores)
+[Executar](#execução-rápida-com-docker) · [Demonstrar](#demonstração-do-fluxo-completo) · [Arquitetura](#arquitetura) · [Auditar](#auditoria-independente) · [Testes](#testes-e-validação) · [Barema](#evidências-do-barema) · [Laboratório](#execução-em-três-computadores)
 
 ## Execução rápida com Docker
 
@@ -214,30 +214,84 @@ Por padrão, use `http://localhost:8081` para a empresa A no Compose. Os caminho
 
 Os contratos de requisição, respostas e idempotência estão na [referência da API REST](docs/API_REST.md).
 
+## Auditoria independente
+
+`/ledger/audit` mostra a revisão que cada servidor fez do seu próprio histórico. Para uma segunda verificação, execute o auditor em qualquer máquina com acesso REST. Ele lê os registros, verifica assinaturas, quórum e encadeamento, reexecuta as operações em memória e compara o conjunto de IDs e hashes das réplicas consultadas.
+
+O exemplo abaixo usa Bash e os endereços do Compose local.
+
+```bash
+REST='empresa-a=http://127.0.0.1:8081,empresa-b=http://127.0.0.1:8082,empresa-c=http://127.0.0.1:8083'
+mkdir -p relatorios
+go run ./cmd/auditar -rest "$REST" -salvar-chaves relatorios/chaves-consorcio.json
+```
+
+O resultado deve mostrar `"auditoria": "válida"`, quórum `2` e o mesmo `digest` nas três réplicas. Use `-itinerario <ID>` para ver bloqueio, embarques, conclusão, repasses e reputação. Use `-carteira <ID>` para ver recargas, movimentações, saldo reconstruído e reputação da identidade.
+
+Com as chaves públicas registradas, é possível consultar só uma réplica mesmo com as demais desligadas. O quórum histórico continua sendo calculado pelas **três chaves** do arquivo. Confira a origem das chaves na rede do laboratório antes de guardar o arquivo.
+
+```bash
+read -rp 'ID do itinerário: ' ITINERARIO
+go run ./cmd/auditar -rest 'empresa-c=http://127.0.0.1:8083' \
+  -chaves relatorios/chaves-consorcio.json -itinerario "$ITINERARIO"
+```
+
+Uma única réplica permite verificar o histórico que ela entregou até aquele momento. Compare as três após a sincronização para verificar se têm o mesmo conjunto de registros. Há comandos para Linux, consulta de carteira e coleta de evidências no [roteiro de validação do barema](docs/VALIDACAO_BAREMA.md).
+
 ## Testes e validação
 
-O script verifica formatação, análise estática, testes, compilação e configuração do Compose. Use PowerShell e Go compatível com o [go.mod](go.mod), cuja diretiva é `go 1.26.0`.
+Rode os comandos abaixo na raiz do projeto com Go compatível com o [go.mod](go.mod).
+
+```bash
+go test ./... -count=1
+go vet ./...
+```
+
+Escolha o teste que corresponde ao critério que quer demonstrar.
+
+| O que provar | Comando | O que o teste verifica |
+| --- | --- | --- |
+| Gasto duplo e assinatura | `go test ./ledger -run '^TestAssinaturaNonceEGastoDuploSaoRejeitados$' -count=1 -v` | Conflito durante a preparação, nonce repetido, assinatura forjada e saldo insuficiente com nonce válido. |
+| Pagamento do itinerário | `go test ./ledger -run '^TestRepasseAguardaConclusaoDasTresCaronas$' -count=1 -v` | As duas primeiras conclusões mantêm o bloqueio. A última repassa R$ 25,00, R$ 35,00 e R$ 45,00 aos três motoristas. |
+| Identidade, embarque e auditoria | `go test ./servidor -run '^TestFluxoCompletoReservaEscrowPagamentoEAvaliacao$' -count=1 -v` | Bloqueio ou avaliação com chave alheia e código inválido ou repetido são recusados. O histórico encontra a conclusão, o repasse e a avaliação legítima. |
+| Adulteração local | `go test ./ledger -run '^TestLedgerAdulteradoNaoAbre$' -count=1 -v` | A abertura rejeita o arquivo de teste adulterado. |
+| Quórum, histórico remoto e retorno | `go test ./servidor -run '^TestLedgerDistribuidoMantemQuorumComUmNoForaERecuperaReplica$' -count=1 -v` | Uma queda mantém a maioria, duas derrubam o quórum, histórico inválido é rejeitado e a réplica recuperada responde à auditoria sem as outras. |
+| Recuperação da reserva | `go test ./servidor -run 'Test(CoordenadorRetoma|RespostaDeCommitPerdida|RecuperacaoEstorna)' -count=1 -v` | Retomada após reinício, consulta de commit perdido e estorno quando a reserva aborta. |
+
+### Simulação com três empresas
+
+No laboratório Linux, suba uma empresa Docker por computador e use uma **data livre**. Rode o comando abaixo de uma máquina com Go.
+
+```bash
+bash scripts/simular-laboratorio.sh "$(date -d '+1 day' +%F)" 172.16.201.10 172.16.201.8 172.16.201.6
+```
+
+Os IPs acima foram os do ensaio anterior, na ordem A, B e C. Confirme os IPs antes de repetir. O script publica **uma vaga por trecho**, simula **12 passageiros** com até **6 operações simultâneas** e exige **uma única reserva final**, sem pendências. O relatório JSON registra os três digests e o saldo bloqueado da reserva vencedora. O CSV resume a carga e as latências.
+
+No Windows, com Docker ativo e dados de teste isolados, use os scripts de validação e de simulação. O segundo também executa uma rodada com parada e retorno da empresa B no Compose.
 
 ```powershell
 .\scripts\validar-entrega.ps1
+.\scripts\testar-docker-completo.ps1 -Data (Get-Date).AddDays(1).ToString('yyyy-MM-dd')
 ```
 
-Use `-SemDocker` para executar as verificações Go separadamente. Com o Docker Engine ativo e dados de teste isolados, rode o cenário de concorrência e recuperação:
+### Evidências do barema
 
-```powershell
-.\scripts\testar-docker-completo.ps1 -Data "2026-12-08"
-```
-
-| Cenário coberto | Resultado esperado |
+| Item | Evidência para apresentar |
 | --- | --- |
-| Disputa pela última vaga | Exatamente uma reserva no cenário com uma vaga por trecho |
-| Queda durante uma reserva | Recuperação retoma a decisão ou libera assentos e créditos |
-| Uma réplica indisponível | Duas empresas podem certificar. A réplica atrasada sincroniza ao voltar |
-| Voto ausente ou histórico alterado | Registro sem prova de maioria ou com hash inválido é rejeitado |
-| Embarque e conclusão em múltiplas caronas | Código inválido é recusado. O repasse ocorre após a última conclusão |
-| Cancelamento, ausência e reputação | Estorno e ocorrência seguem as regras do ledger |
+| 1. Arquitetura e plataforma | Topologia de três empresas, comunicação TCP/REST e ledger próprio permissionado em Go. |
+| 2. Consenso e disponibilidade | Recarga com C parada, recusa com só A disponível e digests iguais após o retorno. |
+| 3. Imutabilidade e adulteração | Teste automatizado e início de um contêiner com uma cópia alterada do histórico. |
+| 4. Moeda e gasto duplo | Emissão simulada, saldo disponível/bloqueado e teste de segunda tentativa sobre os mesmos créditos. |
+| 5. Pagamento | Reserva de R$ 105,00, saldo bloqueado até a última conclusão e repasses de R$ 25,00, R$ 35,00 e R$ 45,00. |
+| 6. Cancelamento | Estorno integral dentro do prazo e devolução de R$ 84,00 com retenção de R$ 21,00 para um cancelamento tardio de R$ 105,00. |
+| 7. Reputação | Histórico de avaliação, denúncia, ausência ou cancelamento tardio na carteira. O histórico segue consultável pelo ID original em outra empresa. A migração automática para uma nova carteira é uma limitação. |
+| 8. Identidade | Cadastro com chave pública no ledger e chave privada local. Teste que rejeita assinatura forjada. |
+| 9. Auditoria | Relatórios de itinerário e de carteira reconstruídos por outra réplica usando as chaves previamente coletadas. |
+| 10. Testes | Saída `PASS` dos comandos acima e relatórios JSON/CSV de simulação. |
+| 11. Emulação | Um `hostname` e um `docker ps` por computador, teste de parada/retorno e rejeição da cópia adulterada. |
 
-O simulador consulta as contas que realmente tentaram reservar. Os relatórios ficam em `relatorios/`. Os parâmetros e as métricas estão no [guia do simulador](docs/SIMULADOR.md).
+Os passos ao vivo e os resultados a salvar estão no [roteiro do barema](docs/VALIDACAO_BAREMA.md). Os parâmetros e as métricas estão no [guia do simulador](docs/SIMULADOR.md).
 
 ## Execução em três computadores
 
@@ -283,6 +337,8 @@ comum/        Protocolo, modelos e identidades compartilhadas
 terminal/     Entrada e formatação dos menus
 preparador/   Publicação das caronas da demonstração
 simulador/    Carga concorrente, falhas simuladas e auditoria final
+auditoria/    Verificação independente de certificados, histórico e saldos
+cmd/auditar/  Comando de auditoria executado por um participante
 scripts/      Execução e validação
 docs/         Contratos, regras e roteiros
 ```

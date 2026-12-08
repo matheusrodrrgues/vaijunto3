@@ -10,7 +10,9 @@ import (
 	"strconv"
 	"time"
 
+	"vaijunto/auditoria"
 	"vaijunto/comum"
+	"vaijunto/ledger"
 )
 
 type MetricasOperacoes struct {
@@ -36,12 +38,21 @@ type Relatorio struct {
 	FalhasInjetadas           []string                     `json:"falhas_injetadas,omitempty"`
 	ErrosInjecao              []string                     `json:"erros_injecao,omitempty"`
 	Diagnosticos              []comum.ResumoTransacoesREST `json:"diagnosticos"`
+	ReplicasLedger            []auditoria.Replica          `json:"replicas_ledger,omitempty"`
+	Evidencias                []EvidenciaReserva           `json:"evidencias_reservas,omitempty"`
 	Inconsistencias           []string                     `json:"inconsistencias"`
 	Erros                     []string                     `json:"erros,omitempty"`
 	Aprovado                  bool                         `json:"aprovado"`
 	ReservasConfirmadasFinais int                          `json:"reservas_confirmadas_finais"`
 	reservasConfirmadas       []comum.Reserva
 	tentativasReserva         []resultadoOperacao
+}
+
+type EvidenciaReserva struct {
+	ItinerarioID string       `json:"itinerario_id"`
+	EscrowID     string       `json:"escrow_id"`
+	CarteiraID   string       `json:"carteira_id"`
+	Saldo        ledger.Saldo `json:"saldo"`
 }
 
 func montarRelatorio(config configuracao, _ []empresaAlvo, inicio, fim time.Time, coletor *coletor) Relatorio {
@@ -157,6 +168,13 @@ func imprimirResumo(relatorio Relatorio) {
 		relatorio.Metricas.LatenciaMediaMS, relatorio.Metricas.LatenciaP95MS,
 		relatorio.Metricas.LatenciaMaximaMS)
 	fmt.Printf("Vazão: %.2f operações/s\n", relatorio.Metricas.OperacoesPorSegundo)
+	for _, replica := range relatorio.ReplicasLedger {
+		fmt.Printf("Ledger %s: %d registros | digest %s\n", replica.EmpresaID, replica.Registros, replica.Digest)
+	}
+	for _, evidencia := range relatorio.Evidencias {
+		fmt.Printf("Itinerário %s | escrow %s | carteira %s | bloqueado %d centavos\n",
+			evidencia.ItinerarioID, evidencia.EscrowID, evidencia.CarteiraID, evidencia.Saldo.Bloqueado)
+	}
 	fmt.Printf("Inconsistências: %d | APROVADO: %t\n", len(relatorio.Inconsistencias), relatorio.Aprovado)
 	for _, inconsistencia := range relatorio.Inconsistencias {
 		fmt.Println(" -", inconsistencia)

@@ -1,5 +1,5 @@
 param(
-    [string]$Data = "2026-12-05",
+    [string]$Data = (Get-Date).AddDays(1).ToString("yyyy-MM-dd"),
     [switch]$SemBuild
 )
 
