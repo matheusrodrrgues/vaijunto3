@@ -287,4 +287,4 @@ scripts/      Execução e validação
 docs/         Contratos, regras e roteiros
 ```
 
-Mais detalhes em [Ledger](docs/LEDGER.md), [Segurança](docs/SEGURANCA.md), [Docker](DOCKER.md) e [Integração com o VaiJunto 2](docs/INTEGRACAO_V2_COLEGA.md).
+Mais detalhes em [Ledger](docs/LEDGER.md), [Segurança](docs/SEGURANCA.md) e [Docker](DOCKER.md).
