@@ -4,7 +4,7 @@ Use este roteiro depois de subir uma empresa Docker em cada computador. Faça o 
 
 ## 1. Identificar os três computadores
 
-Em cada máquina, rode `hostname`, `hostname -I`, `git rev-parse --short HEAD` e `docker ps`. Guarde a saída para demonstrar que os três servidores estão em computadores distintos. Siga o [roteiro de inicialização](roteiro_inicializacao.md) para iniciar cada empresa.
+Em cada máquina, rode `hostname`, `hostname -I`, `git rev-parse --short HEAD` e `docker ps`. Guarde a saída para demonstrar que os três servidores estão em computadores distintos. Use os [comandos de inicialização do README](../README.md#execução-em-três-computadores) para iniciar cada empresa.
 
 Na máquina A, preencha os IPs na ordem lógica das empresas. Os endereços abaixo foram usados no ensaio anterior.
 

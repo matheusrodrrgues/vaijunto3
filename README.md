@@ -62,7 +62,7 @@ Invoke-RestMethod "http://localhost:8081/api/v1/ledger/settlements?month=$MesAce
 
 No demonstrativo, saldo negativo indica valor a pagar e positivo indica valor a receber. O ledger calcula o demonstrativo. O acerto mensal entre as empresas é operacional.
 
-Ao terminar, `docker compose down` encerra os serviços. Dados, logs e chaves permanecem nos diretórios montados. O [roteiro da apresentação](docs/ROTEIRO_APRESENTACAO.md) detalha a divisão da demonstração entre os dois integrantes.
+Ao terminar, `docker compose down` encerra os serviços. Dados, logs e chaves permanecem nos diretórios montados. O [roteiro de validação](docs/VALIDACAO_BAREMA.md) reúne as verificações para a apresentação.
 
 ## Arquitetura
 
@@ -247,16 +247,126 @@ go test ./... -count=1
 go vet ./...
 ```
 
-Escolha o teste que corresponde ao critério que quer demonstrar.
+### Como ler a saída
 
-| O que provar | Comando | O que o teste verifica |
-| --- | --- | --- |
-| Gasto duplo e assinatura | `go test ./ledger -run '^TestAssinaturaNonceEGastoDuploSaoRejeitados$' -count=1 -v` | Conflito durante a preparação, nonce repetido, assinatura forjada e saldo insuficiente com nonce válido. |
-| Pagamento do itinerário | `go test ./ledger -run '^TestRepasseAguardaConclusaoDasTresCaronas$' -count=1 -v` | As duas primeiras conclusões mantêm o bloqueio. A última repassa R$ 25,00, R$ 35,00 e R$ 45,00 aos três motoristas. |
-| Identidade, embarque e auditoria | `go test ./servidor -run '^TestFluxoCompletoReservaEscrowPagamentoEAvaliacao$' -count=1 -v` | Bloqueio ou avaliação com chave alheia e código inválido ou repetido são recusados. O histórico encontra a conclusão, o repasse e a avaliação legítima. |
-| Adulteração local | `go test ./ledger -run '^TestLedgerAdulteradoNaoAbre$' -count=1 -v` | A abertura rejeita o arquivo de teste adulterado. |
-| Quórum, histórico remoto e retorno | `go test ./servidor -run '^TestLedgerDistribuidoMantemQuorumComUmNoForaERecuperaReplica$' -count=1 -v` | Uma queda mantém a maioria, duas derrubam o quórum, histórico inválido é rejeitado e a réplica recuperada responde à auditoria sem as outras. |
-| Recuperação da reserva | `go test ./servidor -run 'Test(CoordenadorRetoma|RespostaDeCommitPerdida|RecuperacaoEstorna)' -count=1 -v` | Retomada após reinício, consulta de commit perdido e estorno quando a reserva aborta. |
+Rode o comando do teste escolhido na raiz do projeto. Com `-v`, o Go mostra o nome do teste e a linha `--- PASS`. Confira se ela cita o teste esperado. Um filtro digitado errado pode terminar com `[no tests to run]`, sem executar a verificação. `-count=1` força uma nova execução.
+
+Nos testes de rejeição, como adulteração e gasto duplo, **`PASS` significa que o sistema recusou a operação simulada**. Você pode rodar os testes Go com os servidores desligados. Eles criam servidores de teste e arquivos temporários conforme necessário.
+
+### Testes automatizados por área
+
+Os 55 testes estão listados abaixo. Comece pelos grupos de ledger e de quórum para os cenários centrais do barema.
+
+<details open>
+<summary>Ledger, pagamento e identidade</summary>
+
+| Comando individual | Resultado esperado |
+| --- | --- |
+| `go test ./ledger -run '^TestAssinaturaNonceEGastoDuploSaoRejeitados$' -count=1 -v` | O segundo preparo conflita com o primeiro. Após a confirmação, o nonce repetido e uma nova tentativa sem saldo suficiente são recusados. A assinatura forjada também é rejeitada. |
+| `go test ./ledger -run '^TestRepasseAguardaConclusaoDasTresCaronas$' -count=1 -v` | As duas primeiras conclusões mantêm R$ 105,00 reservados. A última libera R$ 25,00, R$ 35,00 e R$ 45,00 aos motoristas e deixa R$ 45,00 disponíveis ao passageiro. |
+| `go test ./ledger -run '^TestLedgerAdulteradoNaoAbre$' -count=1 -v` | A abertura do arquivo com histórico alterado retorna erro. |
+| `go test ./ledger -run '^TestEscrowLiquidaTodosOsTrechosAtomicamente$' -count=1 -v` | A liquidação credita os beneficiários, zera o bloqueio e mantém o histórico auditável. |
+| `go test ./ledger -run '^TestEscrowCancelaComDevolucaoERetencaoDeterministicas$' -count=1 -v` | De R$ 40,00 bloqueados, R$ 32,00 voltam ao passageiro e R$ 8,00 são creditados ao motorista. |
+| `go test ./ledger -run '^TestReputacaoExigeParticipacaoNoItinerario$' -count=1 -v` | A avaliação vinculada ao itinerário registra a nota 5 na carteira do motorista participante. |
+| `go test ./ledger -run '^TestRedeCalculaCancelamentoERegistraOcorrencias$' -count=1 -v` | O cancelamento tardio retém 20%, a ausência devolve o valor da reserva e o ledger registra as duas ocorrências e a denúncia. |
+| `go test ./ledger -run '^TestMotoristaRegistraEmbarqueAntesDoPagamento$' -count=1 -v` | O passageiro não consegue iniciar a carona como motorista. O embarque confirmado ainda não libera o repasse e impede cancelar aquele escrow. |
+| `go test ./ledger -run '^TestCodigoEmbarquePreservaFormatoDasReservasAntigas$' -count=1 -v` | A reserva antiga conserva o código original. A nova gera oito caracteres e recupera o mesmo código em consultas repetidas. |
+
+</details>
+
+<details>
+<summary>Fluxo completo, quórum e recuperação</summary>
+
+| Comando individual | Resultado esperado |
+| --- | --- |
+| `go test ./servidor -run '^TestFluxoCompletoReservaEscrowPagamentoEAvaliacao$' -count=1 -v` | A recarga repetida não duplica créditos. Chaves alheias e códigos inválidos ou repetidos são recusados. O auditor encontra o embarque, a conclusão, o repasse e a avaliação. |
+| `go test ./servidor -run '^TestLedgerDistribuidoMantemQuorumComUmNoForaERecuperaReplica$' -count=1 -v` | Dois nós certificam, um só não altera saldo, o auditor rejeita histórico adulterado ou com um voto e consegue consultar C sozinha após a sincronização. |
+| `go test ./servidor -run '^TestRecuperacaoEstornaEscrowQuandoParticipanteAborta$' -count=1 -v` | O coordenador fecha a reserva como abortada e restitui os créditos bloqueados. |
+| `go test ./servidor -run '^TestCoordenadorRetomaCommitDepoisDeReiniciar$' -count=1 -v` | Após cair entre confirmações, o coordenador retoma a decisão persistida e confirma os trechos restantes. |
+| `go test ./servidor -run '^TestRespostaDeCommitPerdidaERecuperadaPorConsultaDeEstado$' -count=1 -v` | Mesmo sem receber a resposta do commit, o coordenador consulta o estado remoto e conclui a reserva. |
+| `go test ./servidor -run '^TestRecuperacaoCompensaCommitQuandoPreparacaoRemotaExpirou$' -count=1 -v` | A expiração de um preparo remoto desfaz a confirmação já enviada e devolve todos os assentos. |
+| `go test ./servidor -run '^TestRecuperacaoContinuaTentandoAteParticipanteVoltar$' -count=1 -v` | A decisão continua pendente durante a queda. A operação local segue e o participante confirma ao voltar. |
+
+</details>
+
+<details>
+<summary>Vagas, concorrência e cancelamentos</summary>
+
+| Comando individual | Resultado esperado |
+| --- | --- |
+| `go test ./servidor -run '^TestVariosClientesDisputamMesmoAssento$' -count=1 -v` | Entre 30 clientes concorrentes, só um confirma a última vaga. |
+| `go test ./servidor -run '^TestCargaDistribuidaNaoVendeUltimoAssentoDuasVezes$' -count=1 -v` | A carga distribuída mantém uma única confirmação para o último assento. |
+| `go test ./servidor -run '^TestPassageirosDeEmpresasDiferentesDisputamUltimoAssentoSimultaneamente$' -count=1 -v` | Passageiros de empresas diferentes disputam a mesma vaga e o consórcio registra exatamente um vencedor. |
+| `go test ./servidor -run '^TestFalhaNaPreparacaoRemotaDesfazTrechoLocal$' -count=1 -v` | Se o trecho remoto perdeu a vaga desde a busca, o preparo local é desfeito. |
+| `go test ./servidor -run '^TestQuedaDoServidorRemotoNaoDeixaAssentoLocalBloqueado$' -count=1 -v` | A reserva falha com o servidor remoto fora e a vaga local volta a ficar disponível. |
+| `go test ./servidor -run '^TestPreparacaoAbandonadaExpiraELiberaAssento$' -count=1 -v` | O preparo expira, libera o assento e fica com estado abortado. |
+| `go test ./servidor -run '^TestPreparacaoRepetidaEIdempotente$' -count=1 -v` | Repetir a preparação ou a confirmação com o mesmo ID preserva uma única alteração na vaga. |
+| `go test ./servidor -run '^TestPreparacaoSobreviveAReinicioDoParticipante$' -count=1 -v` | O preparo reaparece após o reinício com a vaga ainda bloqueada. Abortar libera o assento. |
+| `go test ./servidor -run '^TestReservaEDevolucaoDeAssentos$' -count=1 -v` | Reservar desconta assentos de todos os trechos do itinerário local. Cancelar devolve a mesma quantidade. |
+| `go test ./servidor -run '^TestItinerarioNaoEConfirmadoPelaMetade$' -count=1 -v` | Com o segundo trecho lotado, a confirmação falha e o primeiro mantém as vagas anteriores. |
+| `go test ./servidor -run '^TestCancelarCaronaCancelaAReservaCompleta$' -count=1 -v` | Cancelar uma carona invalida a reserva que a usa e devolve as vagas dos demais trechos. |
+| `go test ./servidor -run '^TestCancelamentoDistribuidoPendenteSobreviveAoReinicio$' -count=1 -v` | A invalidação pendente é recuperada do arquivo após o reinício. |
+| `go test ./servidor -run '^TestMotoristaCancelaCaronaEInvalidaReservaDistribuida$' -count=1 -v` | O coordenador cancela a reserva, todas as empresas abortam a transação e liberam as vagas. |
+| `go test ./servidor -run '^TestCancelamentoDaCaronaRetomaQuandoCoordenadorVolta$' -count=1 -v` | A invalidação fica pendente enquanto o coordenador está fora. Quando ele volta, a reserva é cancelada e a vaga remota é liberada. |
+
+</details>
+
+<details>
+<summary>Busca e API REST</summary>
+
+| Comando individual | Resultado esperado |
+| --- | --- |
+| `go test ./servidor -run '^TestBuscaSemDataMostraCorridasDisponiveis$' -count=1 -v` | A busca sem data retorna as duas opções disponíveis, com datas e vagas corretas. |
+| `go test ./servidor -run '^TestBuscaDistribuidaCombinaTresEmpresas$' -count=1 -v` | A busca encontra um itinerário que combina os trechos das três empresas. |
+| `go test ./servidor -run '^TestBuscaDistribuidaContinuaParcialComServidorFora$' -count=1 -v` | A busca continua com os trechos disponíveis e indica que o resultado é parcial. |
+| `go test ./servidor -run '^TestAPIRestBuscaSomenteTrechosLocaisDisponiveis$' -count=1 -v` | O catálogo REST devolve trechos da própria empresa que ainda têm vaga. |
+| `go test ./servidor -run '^TestAPITransacionalExigeChaveDeIdempotenciaCorrespondente$' -count=1 -v` | A API rejeita chave ausente ou divergente. Repetir a chave correta mantém só um desconto na vaga. |
+| `go test ./servidor -run '^TestAPIRestInformaSaudeEPropagaRequestID$' -count=1 -v` | A API responde HTTP 200 com saúde da empresa em JSON e devolve o ID da requisição. |
+| `go test ./servidor -run '^TestAPIRestRecusaMetodoERecursoDesconhecido$' -count=1 -v` | Método incorreto recebe HTTP 405 com o cabeçalho Allow. Rota desconhecida recebe HTTP 404. |
+| `go test ./servidor -run '^TestConsultaConsorcioContinuaComEmpresaIndisponivel$' -count=1 -v` | A consulta responde com sucesso e distingue o par disponível do indisponível. |
+| `go test ./servidor -run '^TestConsultaConsorcioRespeitaTimeout$' -count=1 -v` | Um par lento é marcado como indisponível dentro do limite de espera. |
+| `go test ./servidor -run '^TestAPIRestExpoeDiagnosticoAgregadoSemDadosDeUsuarios$' -count=1 -v` | O diagnóstico devolve contagens de transações e coordenações, sem incluir dados de usuários. |
+
+</details>
+
+<details>
+<summary>Configuração, persistência e logs</summary>
+
+| Comando individual | Resultado esperado |
+| --- | --- |
+| `go test ./servidor -run '^TestConfiguracaoSeparaDiretoriosPorEmpresa$' -count=1 -v` | A identidade e os caminhos dos usuários, do estado e do log são definidos por empresa. |
+| `go test ./servidor -run '^TestConfiguracaoAceitaCaminhosExplicitos$' -count=1 -v` | Um diretório de dados informado na configuração é respeitado. |
+| `go test ./servidor -run '^TestConfiguracaoRecusaIDInseguro$' -count=1 -v` | A configuração rejeita um ID que contém travessia de diretório. |
+| `go test ./servidor -run '^TestConfiguracaoCarregaParesOrdenados$' -count=1 -v` | Os pares ficam em ordem por ID, a barra final da URL é normalizada e o timeout configurado é aplicado. |
+| `go test ./servidor -run '^TestConfiguracaoRecusaParLocalEURLInvalida$' -count=1 -v` | A configuração rejeita o próprio nó como par, IDs repetidos e URLs inválidas. |
+| `go test ./servidor -run '^TestCaronasEReservasContinuamDepoisDeReiniciar$' -count=1 -v` | O servidor restaura caronas e reservas, preservando a quantidade de vagas. |
+| `go test ./servidor -run '^TestEmpresasMantemUsuariosCaronasEReservasIsolados$' -count=1 -v` | Cada empresa lê e grava apenas seus usuários, caronas e reservas nos respectivos arquivos. |
+| `go test ./servidor -run '^TestCadastroSalvoEmJSON$' -count=1 -v` | O cadastro é restaurado do JSON, a conta duplicada é rejeitada e a senha não aparece em texto claro. |
+| `go test ./servidor -run '^TestLogNaoGravaSenhaNemToken$' -count=1 -v` | As tentativas de login ficam registradas sem incluir senha ou token. |
+
+</details>
+
+<details>
+<summary>Preparação do cenário</summary>
+
+| Comando individual | Resultado esperado |
+| --- | --- |
+| `go test ./preparador -run '^TestInterpretarEmpresas$' -count=1 -v` | O mapa associa cada ID ao endereço TCP correto. |
+| `go test ./preparador -run '^TestInterpretarEmpresasExigeTresInstancias$' -count=1 -v` | A configuração é recusada se faltar uma das três empresas. |
+| `go test ./preparador -run '^TestCaronaIgualReutilizaSomenteTrechoDisponivel$' -count=1 -v` | O preparador reutiliza uma carona igual que ainda tem assento e descarta a opção lotada. |
+
+</details>
+
+<details>
+<summary>Métricas e relatórios do simulador</summary>
+
+| Comando individual | Resultado esperado |
+| --- | --- |
+| `go test ./simulador -run '^TestConfiguracaoRelacionaTCPESTPorEmpresa$' -count=1 -v` | Cada empresa recebe os endereços TCP e REST corretos. |
+| `go test ./simulador -run '^TestRelatorioCalculaLatenciaEVazao$' -count=1 -v` | O relatório calcula contagens, latências e vazão a partir das operações simuladas. |
+| `go test ./simulador -run '^TestRelatoriosJSONECSVSaemNoDisco$' -count=1 -v` | Os dois formatos são gravados em um diretório temporário. |
+
+</details>
 
 ### Simulação com três empresas
 
@@ -266,7 +376,7 @@ No laboratório Linux, suba uma empresa Docker por computador e use uma **data l
 bash scripts/simular-laboratorio.sh "$(date -d '+1 day' +%F)" 172.16.201.10 172.16.201.8 172.16.201.6
 ```
 
-Os IPs acima foram os do ensaio anterior, na ordem A, B e C. Confirme os IPs antes de repetir. O script publica **uma vaga por trecho**, simula **12 passageiros** com até **6 operações simultâneas** e exige **uma única reserva final**, sem pendências. O relatório JSON registra os três digests e o saldo bloqueado da reserva vencedora. O CSV resume a carga e as latências.
+Os IPs acima foram os do ensaio anterior, na ordem A, B e C. Confirme os IPs antes de repetir. O script publica **uma vaga por trecho** e simula **12 passageiros** com até **6 operações simultâneas**. O resultado esperado é **1 reserva final**, **0 inconsistências** e **`APROVADO: true`**. No JSON, confira **10.500 centavos bloqueados** e os três digests iguais. O CSV resume a carga e as latências.
 
 No Windows, com Docker ativo e dados de teste isolados, use os scripts de validação e de simulação. O segundo também executa uma rodada com parada e retorno da empresa B no Compose.
 
@@ -274,6 +384,12 @@ No Windows, com Docker ativo e dados de teste isolados, use os scripts de valida
 .\scripts\validar-entrega.ps1
 .\scripts\testar-docker-completo.ps1 -Data (Get-Date).AddDays(1).ToString('yyyy-MM-dd')
 ```
+
+| Rodada | Resultado esperado |
+| --- | --- |
+| Validação local | O script conclui a formatação, a análise estática, os testes, a compilação e a conferência do Compose sem erros. Use `-SemDocker` para rodar apenas as etapas Go. |
+| Concorrência no Compose | `relatorios/concorrencia.json` e `relatorios/concorrencia.csv` mostram uma reserva final, nenhuma inconsistência e os três digests iguais no JSON. |
+| Queda e retorno no Compose | `relatorios/falha-recuperacao.json` e `relatorios/falha-recuperacao.csv` registram o resultado da carga. O JSON registra a parada e o retorno da B e a auditoria final. As três empresas devem terminar sem preparações nem coordenações pendentes. |
 
 ### Evidências do barema
 
@@ -295,7 +411,35 @@ Os passos ao vivo e os resultados a salvar estão no [roteiro do barema](docs/VA
 
 ## Execução em três computadores
 
-Para a arguição, execute um contêiner por computador, na mesma rede local. Configure cada empresa com os IPs REST reais das outras duas. O [roteiro do laboratório](docs/roteiro_inicializacao.md) mostra a topologia, os comandos e as verificações. Use a mesma versão do projeto e dados compatíveis nos três nós.
+Use a mesma versão do projeto nos três computadores Linux e rode um contêiner por computador. Confirme o IPv4 da interface conectada à rede com `hostname -I`. O servidor usa a porta **9000** para TCP e **8080** para REST.
+
+Construa a imagem na raiz do projeto em cada computador.
+
+```bash
+docker build -f Dockerfile.servidor -t vaijunto-servidor .
+```
+
+Informe os IPs na ordem **A, B, C** em todos os hosts. Os comandos abaixo usam os endereços do ensaio anterior. Execute apenas a linha correspondente à máquina.
+
+```bash
+# Máquina A
+bash scripts/iniciar-empresa.sh empresa-a 172.16.201.10 172.16.201.8 172.16.201.6
+# Máquina B
+bash scripts/iniciar-empresa.sh empresa-b 172.16.201.10 172.16.201.8 172.16.201.6
+# Máquina C
+bash scripts/iniciar-empresa.sh empresa-c 172.16.201.10 172.16.201.8 172.16.201.6
+```
+
+O script reaproveita um contêiner existente com o mesmo nome. Se a imagem ou os IPs mudaram, pare e renomeie o contêiner antigo antes de executar o script novamente. Com as três empresas ligadas, rode em cada máquina `curl -fsS http://localhost:8080/api/v1/consortium/health` e confira se os dois pares aparecem com `disponivel: true`. Continue no [roteiro de validação](docs/VALIDACAO_BAREMA.md) para simulação, auditoria, queda e adulteração.
+
+Para o ensaio manual, abra os clientes Linux em terminais separados. Use o IP da empresa que cada cliente deve acessar. Neste exemplo, o passageiro usa A e o motorista usa B.
+
+```bash
+VAIJUNTO_SERVER=172.16.201.10:9000 go run ./cliente
+VAIJUNTO_SERVER=172.16.201.8:9000 go run ./motorista
+```
+
+Para dirigir as caronas do preparador, abra os motoristas na máquina onde ele gravou as chaves em `identidades/`. Nesse caso, use `motorista-empresa-a`, `motorista-empresa-b` e `motorista-empresa-c`, cada um com o IP da sua empresa.
 
 Para experimentar em um terminal sem Docker, rode `go run ./servidor` e, em terminais separados, `go run ./motorista` e `go run ./cliente`. Esse modo padrão sobe uma empresa em `127.0.0.1:9000`. O endereço do cliente pode ser alterado com `VAIJUNTO_SERVER`.
 
