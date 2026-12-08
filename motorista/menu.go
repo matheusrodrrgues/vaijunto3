@@ -26,7 +26,7 @@ func mostrarMenu(conexao *comum.ConexaoTCP) {
 	fmt.Println("4 - Consultar passageiros")
 	fmt.Println("5 - Iniciar corrida e marcar passageiros presentes")
 	fmt.Println("6 - Cancelar carona")
-	fmt.Println("7 - Consultar carteira de tokens")
+	fmt.Println("7 - Meu saldo")
 	fmt.Println("8 - Consultar minha reputação")
 	fmt.Println("9 - Concluir corrida")
 	fmt.Println("0 - Encerrar programa")

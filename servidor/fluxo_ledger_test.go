@@ -62,13 +62,17 @@ func TestFluxoCompletoReservaEscrowPagamentoEAvaliacao(t *testing.T) {
 	if iti.Trechos[0].MotoristaCarteiraID != carteiraMotorista {
 		t.Fatalf("carteira do motorista não acompanhou o trecho: %+v", iti.Trechos[0])
 	}
-	codigo := ledger.CodigoEmbarque(chavesPass, "esc-fluxo", "empresa-a", carona.ID)
-	cmdEscrow, _ := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, carteiraPass, 2, ledger.DadosBloquearEscrow{EscrowID: "esc-fluxo", ItinerarioID: iti.ID, PassageiroID: carteiraPass, EmpresaPagadora: "empresa-a", PrimeiraSaida: &iti.Trechos[0].Saida, Beneficiarios: []ledger.Beneficiario{{CarteiraID: carteiraMotorista, Valor: 3500, EmpresaID: "empresa-a", TrechoID: carona.ID + "/0", HashEmbarque: ledger.HashCodigoEmbarque(codigo)}}}, chavesPass)
+	escrowID, err := ledger.NovoIDEscrow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	codigo := ledger.CodigoEmbarque(chavesPass, escrowID, "empresa-a", carona.ID)
+	cmdEscrow, _ := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, carteiraPass, 2, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: iti.ID, PassageiroID: carteiraPass, EmpresaPagadora: "empresa-a", PrimeiraSaida: &iti.Trechos[0].Saida, Beneficiarios: []ledger.Beneficiario{{CarteiraID: carteiraMotorista, Valor: 3500, EmpresaID: "empresa-a", TrechoID: carona.ID + "/0", HashEmbarque: ledger.HashCodigoEmbarque(codigo)}}}, chavesPass)
 	reserva, err := estado.ConfirmarReservaComEscrow(loginPass.Token, iti.ID, cmdEscrow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reserva.EscrowID != "esc-fluxo" {
+	if reserva.EscrowID != escrowID {
 		t.Fatalf("escrow não associado: %+v", reserva)
 	}
 	if saldo := ld.store.Saldo(carteiraPass); saldo.Disponivel != 96500 || saldo.Bloqueado != 3500 {

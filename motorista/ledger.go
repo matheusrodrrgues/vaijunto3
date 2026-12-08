@@ -22,9 +22,10 @@ func consultarCarteira(conexao *comum.ConexaoTCP) {
 		fmt.Println("Resposta inválida:", err)
 		return
 	}
-	fmt.Println("Carteira:", saldo.CarteiraID)
-	fmt.Println("Disponível:", terminal.FormatarDinheiro(int(saldo.Disponivel)))
-	fmt.Println("Bloqueado:", terminal.FormatarDinheiro(int(saldo.Bloqueado)))
+	fmt.Println("\n--- Meu saldo em créditos do VaiJunto ---")
+	fmt.Println("Saldo disponível:", terminal.FormatarDinheiro(int(saldo.Disponivel)))
+	fmt.Println("Saldo bloqueado:", terminal.FormatarDinheiro(int(saldo.Bloqueado)))
+	fmt.Println("ID da carteira:", saldo.CarteiraID)
 }
 
 func consultarMinhaReputacao(conexao *comum.ConexaoTCP) {

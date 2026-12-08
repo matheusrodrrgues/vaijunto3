@@ -17,23 +17,29 @@ func confirmarReserva(conexao *comum.ConexaoTCP, itinerario comum.Itinerario) {
 		fmt.Println("Reserva não realizada.")
 		return
 	}
-
+	// envia a requisição de reserva para o servidor e mostra a resposta.
 	if conexao.Identidade == nil || conexao.CarteiraID == "" {
 		fmt.Println("Esta conta não possui chave criptográfica para autorizar pagamentos.")
 		return
 	}
-	escrowID, err := ledger.NovoID("esc")
+	// cria uma ordem de pagamento (escrow) para o itinerário selecionado, com os trechos e motoristas correspondentes.
+	escrowID, err := ledger.NovoIDEscrow()
 	if err != nil {
 		fmt.Println("Não foi possível criar a ordem de pagamento:", err)
 		return
 	}
+	// cria a lista de beneficiários (motoristas) para o escrow, com os valores correspondentes a cada trecho.
 	beneficiarios := make([]ledger.Beneficiario, 0, len(itinerario.Trechos))
 	for _, trecho := range itinerario.Trechos {
+		// verifica se o motorista possui carteira no ledger, caso contrário não é possível realizar a reserva.
 		if trecho.MotoristaCarteiraID == "" {
 			fmt.Printf("O motorista %s ainda não possui carteira no ledger.\n", trecho.Motorista)
 			return
 		}
+		// cria o código de embarque para o trecho, que será usado para validar a viagem no momento do embarque.
+		// o código de embarque é gerado a partir da chave criptográfica do passageiro, do ID do escrow, do ID da empresa e do ID da carona.
 		codigo := ledger.CodigoEmbarque(conexao.Identidade.Chaves, escrowID, trecho.EmpresaID, trecho.CaronaID)
+		// adiciona o beneficiário (motorista) à lista de beneficiários do escrow, com o valor correspondente ao trecho e o código de embarque.
 		beneficiarios = append(beneficiarios, ledger.Beneficiario{CarteiraID: trecho.MotoristaCarteiraID, Valor: int64(trecho.PrecoCentavos), EmpresaID: trecho.EmpresaID, TrechoID: fmt.Sprintf("%s/%d", trecho.CaronaID, trecho.Indice), HashEmbarque: ledger.HashCodigoEmbarque(codigo)})
 	}
 	comando, err := ledger.NovoComandoAssinado(ledger.OperacaoBloquearEscrow, conexao.CarteiraID, conexao.NonceLedger+1, ledger.DadosBloquearEscrow{EscrowID: escrowID, ItinerarioID: itinerario.ID, PassageiroID: conexao.CarteiraID, Beneficiarios: beneficiarios, EmpresaPagadora: conexao.EmpresaID, PrimeiraSaida: &itinerario.Trechos[0].Saida}, conexao.Identidade.Chaves)
@@ -45,6 +51,7 @@ func confirmarReserva(conexao *comum.ConexaoTCP, itinerario comum.Itinerario) {
 	if !mostrarErro(resposta, err) {
 		return
 	}
+	// incrementa o nonce do ledger, pois a operação foi realizada com sucesso.
 	conexao.NonceLedger++
 	reserva, err := comum.LerDados[comum.Reserva](resposta)
 	if err != nil {
@@ -82,7 +89,11 @@ func listarReservas(conexao *comum.ConexaoTCP) {
 			carona := [2]string{trecho.EmpresaID, trecho.CaronaID}
 			if reserva.Status == comum.StatusReservaConfirmada && reserva.ComCodigoEmbarque && conexao.Identidade != nil && !caronasExibidas[carona] {
 				codigo := ledger.CodigoEmbarque(conexao.Identidade.Chaves, reserva.EscrowID, trecho.EmpresaID, trecho.CaronaID)
-				fmt.Printf("     Código de embarque (%s): %s-%s-%s-%s\n", trecho.EmpresaID, codigo[:4], codigo[4:8], codigo[8:12], codigo[12:])
+				codigoFormatado := codigo[:4] + "-" + codigo[4:8]
+				if len(codigo) == 16 {
+					codigoFormatado += "-" + codigo[8:12] + "-" + codigo[12:]
+				}
+				fmt.Printf("     Código de embarque (%s): %s\n", trecho.EmpresaID, codigoFormatado)
 				caronasExibidas[carona] = true
 			}
 		}

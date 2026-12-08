@@ -40,7 +40,7 @@ Abra quatro terminais: passageiro, motorista, logs e auditoria. Crie contas nova
 2. Passageiro busca uma rota com conexão.
 3. Passageiro recarrega a carteira usando o cartão fictício.
 4. Passageiro confirma a reserva; destacar que o pagamento é assinado no cliente.
-5. Consultar carteira: disponível diminuiu e bloqueado aumentou.
+5. Em **Meu saldo**, confira a redução do saldo disponível e o aumento do saldo reservado para viagens.
 6. Cada motorista inicia sua corrida e confere os códigos de embarque.
 7. Concluir cada carona. Mostrar o pagamento liberado após a última conclusão.
 8. O passageiro avalia o motorista e consulta a reputação pública.

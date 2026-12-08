@@ -196,6 +196,7 @@ type ParDeChaves struct {
 	Privada string `json:"privada"`
 }
 
+// GerarParDeChaves gera um novo par de chaves criptográficas Ed25519, retornando a chave pública e a chave privada codificadas em base64.
 func GerarParDeChaves() (ParDeChaves, error) {
 	publica, privada, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -208,6 +209,7 @@ func GerarParDeChaves() (ParDeChaves, error) {
 }
 
 func NovoID(prefixo string) (string, error) {
+	// gera um novo ID único com o prefixo especificado, usando 16 bytes aleatórios codificados em hexadecimal.
 	bytes := make([]byte, 16)
 	if _, err := rand.Read(bytes); err != nil {
 		return "", err
@@ -216,11 +218,13 @@ func NovoID(prefixo string) (string, error) {
 }
 
 func CarteiraIDDaChave(chavePublica string) string {
+	// calcula o hash SHA256 da chave pública e retorna os primeiros 12 bytes codificados em hexadecimal, prefixados com "wallet-".
 	soma := sha256.Sum256([]byte(chavePublica))
 	return "wallet-" + hex.EncodeToString(soma[:12])
 }
 
 func NovoComandoAssinado(tipo TipoOperacao, autor string, nonce uint64, dados any, chaves ParDeChaves) (Comando, error) {
+	// cria um novo comando com os dados especificados, assinando-o com a chave privada fornecida.
 	id, err := NovoID("ldg")
 	if err != nil {
 		return Comando{}, err

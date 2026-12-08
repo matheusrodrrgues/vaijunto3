@@ -113,6 +113,7 @@ func TestReputacaoExigeParticipacaoNoItinerario(t *testing.T) {
 	}
 }
 
+// TestLedgerAdulteradoNaoAbre simula a adulteração do arquivo do ledger e verifica se a abertura subsequente falha devido à assinatura inválida.
 func TestRepasseAguardaConclusaoDasDuasCaronas(t *testing.T) {
 	c := novoCenario(t)
 	segundo, _ := GerarParDeChaves()

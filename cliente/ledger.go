@@ -10,6 +10,7 @@ import (
 	"vaijunto/terminal"
 )
 
+// consultarCarteira solicita o saldo da carteira do usuário logado e exibe na tela.
 func consultarCarteira(conexao *comum.ConexaoTCP) {
 	if !estaLogado(conexao) {
 		return
@@ -23,11 +24,13 @@ func consultarCarteira(conexao *comum.ConexaoTCP) {
 		fmt.Println("Resposta inválida:", err)
 		return
 	}
-	fmt.Println("Carteira:", saldo.CarteiraID)
-	fmt.Println("Disponível:", terminal.FormatarDinheiro(int(saldo.Disponivel)))
-	fmt.Println("Bloqueado em reservas:", terminal.FormatarDinheiro(int(saldo.Bloqueado)))
+	fmt.Println("\n--- Meu saldo em créditos do VaiJunto ---")
+	fmt.Println("Saldo disponível:", terminal.FormatarDinheiro(int(saldo.Disponivel)))
+	fmt.Println("Saldo reservado para viagens:", terminal.FormatarDinheiro(int(saldo.Bloqueado)))
+	fmt.Println("ID da carteira:", saldo.CarteiraID)
 }
 
+// recarregarCarteira solicita o valor da recarga e realiza o processo de recarga da carteira.
 func recarregarCarteira(conexao *comum.ConexaoTCP) {
 	if !estaLogado(conexao) {
 		return
@@ -64,6 +67,7 @@ func recarregarCarteira(conexao *comum.ConexaoTCP) {
 	fmt.Println("Novo saldo disponível:", terminal.FormatarDinheiro(int(resultado.Carteira.Disponivel)))
 }
 
+// avaliarMotorista solicita a avaliação de um motorista.
 func avaliarMotorista(conexao *comum.ConexaoTCP) {
 	registrarOcorrencia(conexao, "avaliacao")
 }

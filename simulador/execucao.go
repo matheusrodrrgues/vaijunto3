@@ -202,7 +202,7 @@ func executarPassageiro(ctx context.Context, config configuracao, alvo empresaAl
 		return resultado
 	}
 	escolhida := busca.Itinerarios[numero%len(busca.Itinerarios)]
-	escrowID, err := ledger.NovoID("esc-sim")
+	escrowID, err := ledger.NovoIDEscrow()
 	if err != nil {
 		resultado.Categoria, resultado.Erro = "erro_escrow", err.Error()
 		return resultado

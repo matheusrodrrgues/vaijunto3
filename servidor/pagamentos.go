@@ -9,6 +9,7 @@ import (
 	"vaijunto/ledger"
 )
 
+// validarComandoEscrowSemLock valida se o comando de bloqueio de escrow é válido para o passageiro e itinerário fornecidos.
 func (e *Estado) validarComandoEscrowSemLock(u usuario, itinerario comum.Itinerario, comando ledger.Comando) (string, error) {
 	if e.ledger == nil {
 		return "", nil
@@ -84,6 +85,7 @@ func (e *Estado) cancelarEscrowPeloNo(escrowID string, motivo string) error {
 	return e.cancelarPelaRede(escrowID, "integral", motivo)
 }
 
+// cancelarPelaRede cancela um escrow na rede, usando o nó atual como ponto de entrada.
 func (e *Estado) cancelarPelaRede(escrowID, modalidade, motivo string) error {
 	if escrow, ok := e.ledger.store.Escrow(escrowID); ok && escrow.Status == ledger.EscrowCancelado {
 		return nil
@@ -106,6 +108,7 @@ func (e *Estado) ConsultarCarteira(token string) (comum.CarteiraResposta, error)
 	return comum.CarteiraResposta{CarteiraID: u.CarteiraID, Disponivel: saldo.Disponivel, Bloqueado: saldo.Bloqueado}, nil
 }
 
+// RecarregarCarteira recarrega a carteira de um usuário com base em dados fornecidos.
 func (e *Estado) RecarregarCarteira(token string, dados comum.RecargaDados) (comum.RecargaResposta, error) {
 	e.mutex.Lock()
 	u, err := e.usuarioDaSessaoSemLock(token)

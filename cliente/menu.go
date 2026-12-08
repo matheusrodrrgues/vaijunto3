@@ -24,7 +24,7 @@ func mostrarMenu(conexao *comum.ConexaoTCP) {
 	fmt.Println("2 - Buscar corrida e reservar")
 	fmt.Println("3 - Minhas reservas")
 	fmt.Println("4 - Cancelar reserva")
-	fmt.Println("5 - Consultar carteira de tokens")
+	fmt.Println("5 - Meu saldo")
 	fmt.Println("6 - Recarregar conta")
 	fmt.Println("7 - Avaliar motorista")
 	fmt.Println("8 - Consultar reputação pública")

@@ -56,6 +56,7 @@ type resumoLedger struct {
 	Viagens   []ledger.EventoViagem    `json:"viagens,omitempty"`
 }
 
+// NovoLedgerDistribuido cria um ledger distribuído, com identidade própria e pares remotos.
 func NovoLedgerDistribuido(cfg ConfiguracaoServidor) (*LedgerDistribuido, error) {
 	chaves, err := carregarOuCriarChavesNo(cfg.ArquivoChaveNo)
 	if err != nil {
@@ -80,6 +81,7 @@ func NovoLedgerDistribuido(cfg ConfiguracaoServidor) (*LedgerDistribuido, error)
 }
 
 func carregarOuCriarChavesNo(caminho string) (ledger.ParDeChaves, error) {
+	// Se o arquivo de chave do nó existir, carrega-o. Caso contrário, gera um novo par de chaves e salva no arquivo.
 	brutos, err := os.ReadFile(caminho)
 	if err == nil {
 		var chaves ledger.ParDeChaves
@@ -106,6 +108,7 @@ func carregarOuCriarChavesNo(caminho string) (ledger.ParDeChaves, error) {
 }
 
 func (l *LedgerDistribuido) Iniciar(ctx context.Context) {
+	// Inicia a sincronização periódica do ledger distribuído, garantindo que o nó tenha identidade registrada.
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
@@ -121,6 +124,7 @@ func (l *LedgerDistribuido) Iniciar(ctx context.Context) {
 	}()
 }
 
+// garantirIdentidadeNo garante que o nó tenha sua identidade registrada no ledger.
 func (l *LedgerDistribuido) garantirIdentidadeNo() {
 	if _, existe := l.store.Identidade(l.noID); existe {
 		return

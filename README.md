@@ -45,7 +45,7 @@ docker compose run --rm --no-deps -e VAIJUNTO_SERVER=empresa-c:9000 motorista
 
 1. No terminal do passageiro, crie uma conta e entre. A carteira começa zerada. Use **6 – Recarregar conta** para simular R$ 150,00 com o cartão fictício `**** 4242`. A empresa emite os créditos após a confirmação. A referência da recarga impede crédito em duplicidade.
 2. Use **2 – Buscar corrida e reservar** para confirmar o itinerário de Salvador a Montes Claros na data preparada. Na carteira, confira **R$ 45,00 disponíveis** e **R$ 105,00 bloqueados**.
-3. Abra **3 – Minhas reservas** e forneça a cada motorista o código da respectiva carona. No terminal do motorista, use **5 – Iniciar corrida e marcar passageiros presentes** e digite o código recebido.
+3. Abra **3 – Minhas reservas** e forneça a cada motorista o código da respectiva carona. Reservas novas usam oito caracteres em dois grupos, como `ABCD-2345`. No terminal do motorista, use **5 – Iniciar corrida e marcar passageiros presentes** e digite o código recebido.
 4. Após cada chegada, use **9 – Concluir corrida** no terminal do motorista da carona. Confira que o saldo fica bloqueado até a última conclusão. A rede registra o repasse pela empresa do passageiro e credita os três motoristas juntos.
 5. No terminal do passageiro, use **7 – Avaliar motorista** e consulte a reputação pública pela carteira. Para uma denúncia vinculada à reserva, use **9 – Registrar denúncia sobre uma reserva**.
 

@@ -35,9 +35,11 @@ func entrarComUsuario(conexao *comum.ConexaoTCP, usuario, senha string) bool {
 	conexao.UsuarioLogado = dados.Usuario
 	conexao.CarteiraID = dados.CarteiraID
 	conexao.EmpresaID = dados.EmpresaID
+	// guarda a chave pública e o nonce do ledger na conexão, para que possam ser usados em operações futuras
 	conexao.ChavePublica = dados.ChavePublica
 	conexao.NonceLedger = dados.NonceLedger
 	if dados.CarteiraID != "" {
+		// verifica se a chave privada correspondente à chave pública da carteira está disponível neste computador
 		identidade, erroIdentidade := comum.CarregarIdentidadeCliente(usuario, comum.PerfilPassageiro)
 		if erroIdentidade != nil || identidade.CarteiraID != dados.CarteiraID || identidade.Chaves.Publica != dados.ChavePublica {
 			fmt.Println("A chave privada desta conta não está disponível neste computador.")
