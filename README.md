@@ -4,7 +4,7 @@
 
 Projeto do Problema 3 de TEC502. Um passageiro reserva um itinerário com caronas de empresas diferentes em uma única operação. Cada empresa mantém seus usuários, caronas e assentos. As três empresas replicam o ledger de identidades, créditos, embarques, repasses e reputação.
 
-[Executar](#execução-rápida-com-docker) · [Demonstrar](#demonstração-do-fluxo-completo) · [Arquitetura](#arquitetura) · [Auditar](#auditoria-independente) · [Testes](#testes-e-validação) · [Barema](#evidências-do-barema) · [Laboratório](#execução-em-três-computadores)
+[Executar](#execução-rápida-com-docker) · [Demonstrar](#demonstração-do-fluxo-completo) · [Arquitetura](#arquitetura) · [Auditar](#auditoria-independente) · [Testes](#testes-e-validação) · [Laboratório](#execução-em-três-computadores)
 
 ## Execução rápida com Docker
 
@@ -62,7 +62,7 @@ Invoke-RestMethod "http://localhost:8081/api/v1/ledger/settlements?month=$MesAce
 
 No demonstrativo, saldo negativo indica valor a pagar e positivo indica valor a receber. O ledger calcula o demonstrativo. O acerto mensal entre as empresas é operacional.
 
-Ao terminar, `docker compose down` encerra os serviços. Dados, logs e chaves permanecem nos diretórios montados. O [roteiro de validação](docs/VALIDACAO_BAREMA.md) reúne as verificações para a apresentação.
+Ao terminar, rode `docker compose down`. Os dados, logs e chaves ficam nos diretórios montados.
 
 ## Arquitetura
 
@@ -236,7 +236,7 @@ go run ./cmd/auditar -rest 'empresa-c=http://127.0.0.1:8083' \
   -chaves relatorios/chaves-consorcio.json -itinerario "$ITINERARIO"
 ```
 
-Uma única réplica permite verificar o histórico que ela entregou até aquele momento. Compare as três após a sincronização para verificar se têm o mesmo conjunto de registros. Há comandos para Linux, consulta de carteira e coleta de evidências no [roteiro de validação do barema](docs/VALIDACAO_BAREMA.md).
+Uma única réplica permite verificar o histórico que ela entregou até aquele momento. Para saber se as três estão sincronizadas, compare os digests. [Comandos de auditoria no laboratório](docs/VALIDACAO.md#5-auditar-com-a-empresa-coordenadora-desligada)
 
 ## Testes e validação
 
@@ -255,7 +255,7 @@ Nos testes de rejeição, como adulteração e gasto duplo, **`PASS` significa q
 
 ### Testes automatizados por área
 
-Os 55 testes estão listados abaixo. Comece pelos grupos de ledger e de quórum para os cenários centrais do barema.
+Abra a área que deseja testar para ver o comando e o resultado esperado.
 
 <details open>
 <summary>Ledger, pagamento e identidade</summary>
@@ -391,23 +391,7 @@ No Windows, com Docker ativo e dados de teste isolados, use os scripts de valida
 | Concorrência no Compose | `relatorios/concorrencia.json` e `relatorios/concorrencia.csv` mostram uma reserva final, nenhuma inconsistência e os três digests iguais no JSON. |
 | Queda e retorno no Compose | `relatorios/falha-recuperacao.json` e `relatorios/falha-recuperacao.csv` registram o resultado da carga. O JSON registra a parada e o retorno da B e a auditoria final. As três empresas devem terminar sem preparações nem coordenações pendentes. |
 
-### Evidências do barema
-
-| Item | Evidência para apresentar |
-| --- | --- |
-| 1. Arquitetura e plataforma | Topologia de três empresas, comunicação TCP/REST e ledger próprio permissionado em Go. |
-| 2. Consenso e disponibilidade | Recarga com C parada, recusa com só A disponível e digests iguais após o retorno. |
-| 3. Imutabilidade e adulteração | Teste automatizado e início de um contêiner com uma cópia alterada do histórico. |
-| 4. Moeda e gasto duplo | Emissão simulada, saldo disponível/bloqueado e teste de segunda tentativa sobre os mesmos créditos. |
-| 5. Pagamento | Reserva de R$ 105,00, saldo bloqueado até a última conclusão e repasses de R$ 25,00, R$ 35,00 e R$ 45,00. |
-| 6. Cancelamento | Estorno integral dentro do prazo e devolução de R$ 84,00 com retenção de R$ 21,00 para um cancelamento tardio de R$ 105,00. |
-| 7. Reputação | Histórico de avaliação, denúncia, ausência ou cancelamento tardio na carteira. O histórico segue consultável pelo ID original em outra empresa. A migração automática para uma nova carteira é uma limitação. |
-| 8. Identidade | Cadastro com chave pública no ledger e chave privada local. Teste que rejeita assinatura forjada. |
-| 9. Auditoria | Relatórios de itinerário e de carteira reconstruídos por outra réplica usando as chaves previamente coletadas. |
-| 10. Testes | Saída `PASS` dos comandos acima e relatórios JSON/CSV de simulação. |
-| 11. Emulação | Um `hostname` e um `docker ps` por computador, teste de parada/retorno e rejeição da cópia adulterada. |
-
-Os passos ao vivo e os resultados a salvar estão no [roteiro do barema](docs/VALIDACAO_BAREMA.md). Os parâmetros e as métricas estão no [guia do simulador](docs/SIMULADOR.md).
+Os parâmetros da carga e os campos dos relatórios estão no [guia do simulador](docs/SIMULADOR.md).
 
 ## Execução em três computadores
 
@@ -430,7 +414,7 @@ bash scripts/iniciar-empresa.sh empresa-b 172.16.201.10 172.16.201.8 172.16.201.
 bash scripts/iniciar-empresa.sh empresa-c 172.16.201.10 172.16.201.8 172.16.201.6
 ```
 
-O script reaproveita um contêiner existente com o mesmo nome. Se a imagem ou os IPs mudaram, pare e renomeie o contêiner antigo antes de executar o script novamente. Com as três empresas ligadas, rode em cada máquina `curl -fsS http://localhost:8080/api/v1/consortium/health` e confira se os dois pares aparecem com `disponivel: true`. Continue no [roteiro de validação](docs/VALIDACAO_BAREMA.md) para simulação, auditoria, queda e adulteração.
+O script reaproveita um contêiner existente com o mesmo nome. Se a imagem ou os IPs mudaram, pare e renomeie o contêiner antigo antes de executar o script novamente. Com as três empresas ligadas, rode em cada máquina `curl -fsS http://localhost:8080/api/v1/consortium/health` e confira se os dois pares aparecem com `disponivel: true`. [Como testar as três empresas](docs/VALIDACAO.md)
 
 Para o ensaio manual, abra os clientes Linux em terminais separados. Use o IP da empresa que cada cliente deve acessar. Neste exemplo, o passageiro usa A e o motorista usa B.
 

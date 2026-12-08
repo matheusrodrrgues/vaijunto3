@@ -281,4 +281,4 @@ O ID local não pode aparecer na lista de pares. IDs repetidos e URLs sem `http`
 
 `GET /api/v1/ledger/settlements?month=AAAA-MM` retorna `mes_utc`, os `repasses` com carteira e trecho beneficiários e `saldo_a_compensar` por par de empresas. A consulta rejeita meses inválidos.
 
-`/api/v1/ledger/audit` verifica a cópia que o próprio servidor mantém. O comando `go run ./cmd/auditar` consulta `/api/v1/ledger/key` e `/api/v1/ledger/records`, verifica os certificados e reconstrói o estado em outra máquina. Consulte o [roteiro de validação](VALIDACAO_BAREMA.md) para os comandos de itinerário, carteira e consulta com nós desligados.
+`/api/v1/ledger/audit` verifica a cópia que o próprio servidor mantém. O comando `go run ./cmd/auditar` consulta `/api/v1/ledger/key` e `/api/v1/ledger/records`, verifica os certificados e reconstrói o estado em outra máquina. Consulte o [roteiro de validação](VALIDACAO.md) para os comandos de itinerário, carteira e consulta com nós desligados.

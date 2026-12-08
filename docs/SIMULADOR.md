@@ -12,7 +12,7 @@ Com as três empresas de pé, confirme os IPs de A, B e C e escolha uma data liv
 bash scripts/simular-laboratorio.sh "$(date -d '+2 days' +%F)" 172.16.201.10 172.16.201.8 172.16.201.6
 ```
 
-Os endereços padrão abaixo pertencem ao Compose em um único computador. Para execução manual no laboratório, passe explicitamente o mapa TCP em `-empresas` e o mapa HTTP em `-rest`. O teste de parada nos hosts físicos é descrito no [roteiro do barema](VALIDACAO_BAREMA.md).
+Os endereços padrão abaixo pertencem ao Compose em um único computador. Para execução manual no laboratório, passe explicitamente o mapa TCP em `-empresas` e o mapa HTTP em `-rest`. O [roteiro de validação](VALIDACAO.md) mostra como testar a parada de um servidor em outra máquina.
 
 ## Execução no computador
 

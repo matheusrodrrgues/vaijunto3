@@ -24,7 +24,7 @@ done
 
 Cada resposta deve indicar `online` e mostrar os outros dois pares com `disponivel: true`. Se o script reutilizou um contêiner antigo, confira a configuração com `docker inspect` e use a ordem atual dos IPs ao recriá-lo.
 
-## 2. Testes automatizados por critério
+## 2. Testes automatizados
 
 Execute os testes antes do ensaio. Eles usam identidades e arquivos temporários.
 
@@ -154,7 +154,7 @@ docker run --rm --network none \
 
 O Docker deve retornar erro e o servidor deve registrar que o ledger adulterado foi rejeitado por hash inválido. Na A, faça uma recarga para demonstrar que os dois nós íntegros continuam disponíveis. Na C rode `docker start empresa-c` para voltar com o volume original. Depois compare os digests novamente na A.
 
-## Evidências para guardar
+## Resultados para comparar
 
 - A identificação das três máquinas e a saída de `docker ps`.
 - O `PASS` dos testes de gasto duplo, pagamento, adulteração e quórum.
